@@ -62,6 +62,7 @@ export function useFilterWorkspace() {
   const [projectsRoot, setProjectsRoot] = useState("");
   const [projects, setProjects] = useState<string[]>([]);
   const [favoriteProjects, setFavoriteProjects] = useState<string[]>([]);
+  const [compactMode, setCompactMode] = useState(false);
   const [selectedProject, setSelectedProject] = useState("");
   const [projectQuery, setProjectQuery] = useState("");
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
@@ -110,6 +111,7 @@ export function useFilterWorkspace() {
       startTransition(() => {
         setProjectsRoot(settings.projectsRoot);
         setFavoriteProjects(settings.favoriteProjects);
+        setCompactMode(settings.compactMode);
         setProjects(projectNames);
 
         const nextProject =
@@ -278,6 +280,7 @@ export function useFilterWorkspace() {
     const settings = await fileFilterApi.chooseProjectsRoot();
     setProjectsRoot(settings.projectsRoot);
     setFavoriteProjects(settings.favoriteProjects);
+    setCompactMode(settings.compactMode);
     setScanResult(null);
     setFilters(INITIAL_FILTERS);
     setExpandedGroups(INITIAL_EXPANDED_GROUPS);
@@ -351,6 +354,20 @@ export function useFilterWorkspace() {
       setErrorMessage("");
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "Nie udało się zapisać ulubionych projektów.");
+    }
+  }
+
+  async function handleCompactModeToggle(checked: boolean) {
+    const previousCompactMode = compactMode;
+    setCompactMode(checked);
+
+    try {
+      const settings = await fileFilterApi.updateCompactMode(checked);
+      setCompactMode(settings.compactMode);
+      setErrorMessage("");
+    } catch (error) {
+      setCompactMode(previousCompactMode);
+      setErrorMessage(error instanceof Error ? error.message : "Nie udało się zapisać trybu kompaktowego.");
     }
   }
 
@@ -541,6 +558,7 @@ export function useFilterWorkspace() {
   return {
     activeFilterCount,
     clearFilters,
+    compactMode,
     dateFilters,
     errorMessage,
     expandedGroups,
@@ -549,6 +567,7 @@ export function useFilterWorkspace() {
     filterOptions,
     filters,
     handleChooseRoot,
+    handleCompactModeToggle,
     handleExportInvalidFilesReport,
     handleFavoriteToggle,
     handleProjectSelect,

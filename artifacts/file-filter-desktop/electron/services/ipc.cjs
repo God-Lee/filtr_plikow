@@ -1,8 +1,11 @@
 const { dialog, ipcMain, shell } = require("electron");
+const fs = require("node:fs/promises");
+const path = require("node:path");
 const { copyNamingFiles, listNamingFiles } = require("./naming.cjs");
 const { loadDecodingDictionary } = require("./decoding-config.cjs");
 const { listProjects, scanProject } = require("./projects.cjs");
 const { chooseDirectory, exportInvalidFilesReport } = require("./report.cjs");
+const { isPathInside } = require("./fs-utils.cjs");
 const { loadSettings, saveSettings } = require("./settings.cjs");
 const { loadNamingStandard, saveNamingStandard } = require("./standard-config.cjs");
 
@@ -20,9 +23,46 @@ async function chooseProjectsRoot() {
   return saveSettings({
     projectsRoot: selected.filePaths[0],
     favoriteProjects: currentSettings.favoriteProjects,
-    namingViewDraft: currentSettings.namingViewDraft,
+    compactMode: currentSettings.compactMode,
     decodingTemplates: currentSettings.decodingTemplates,
   });
+}
+
+async function getRealPath(targetPath, missingMessage) {
+  try {
+    return await fs.realpath(targetPath);
+  } catch {
+    throw new Error(missingMessage);
+  }
+}
+
+async function getSafeProjectTargetPath(settings, targetPath) {
+  if (typeof targetPath !== "string" || targetPath.trim().length === 0) {
+    throw new Error("Nie wskazano pliku lub folderu do otwarcia.");
+  }
+
+  if (!settings.projectsRoot) {
+    throw new Error("Najpierw wybierz folder ESP - Realizacje.");
+  }
+
+  const projectsRootRealPath = await getRealPath(
+    settings.projectsRoot,
+    "Wybrany folder projektów nie jest dostępny. Wybierz folder ponownie.",
+  );
+  const targetRealPath = await getRealPath(targetPath, "Nie znaleziono wskazanego pliku lub folderu.");
+
+  if (!isPathInside(projectsRootRealPath, targetRealPath)) {
+    throw new Error("Znajdek może otwierać tylko pliki i foldery z wybranego folderu ESP - Realizacje.");
+  }
+
+  return targetRealPath;
+}
+
+async function openPathOrThrow(targetPath, failurePrefix) {
+  const result = await shell.openPath(targetPath);
+  if (result) {
+    throw new Error(`${failurePrefix}: ${result}`);
+  }
 }
 
 function registerIpcHandlers() {
@@ -37,11 +77,11 @@ function registerIpcHandlers() {
       favoriteProjects,
     });
   });
-  ipcMain.handle("settings:updateNamingViewDraft", async (_event, namingViewDraft) => {
+  ipcMain.handle("settings:updateCompactMode", async (_event, compactMode) => {
     const currentSettings = await loadSettings();
     return saveSettings({
       ...currentSettings,
-      namingViewDraft,
+      compactMode,
     });
   });
   ipcMain.handle("settings:updateDecodingTemplates", async (_event, decodingTemplates) => {
@@ -69,8 +109,22 @@ function registerIpcHandlers() {
   ipcMain.handle("report:exportInvalidFiles", async (_event, files) => exportInvalidFilesReport(files));
   ipcMain.handle("naming:listFiles", async (_event, folderPath) => listNamingFiles(folderPath));
   ipcMain.handle("naming:copyFiles", async (_event, items) => copyNamingFiles(items));
-  ipcMain.handle("shell:openFile", async (_event, targetPath) => shell.openPath(targetPath));
-  ipcMain.handle("shell:openFolder", async (_event, targetPath) => shell.openPath(targetPath));
+  ipcMain.handle("shell:openFile", async (_event, targetPath) =>
+    openPathOrThrow(path.resolve(targetPath), "Nie udało się otworzyć pliku"),
+  );
+  ipcMain.handle("shell:openFolder", async (_event, targetPath) =>
+    openPathOrThrow(path.resolve(targetPath), "Nie udało się otworzyć folderu"),
+  );
+  ipcMain.handle("shell:openProjectFile", async (_event, targetPath) => {
+    const settings = await loadSettings();
+    const safeTargetPath = await getSafeProjectTargetPath(settings, targetPath);
+    await openPathOrThrow(safeTargetPath, "Nie udało się otworzyć pliku");
+  });
+  ipcMain.handle("shell:showProjectItemInFolder", async (_event, targetPath) => {
+    const settings = await loadSettings();
+    const safeTargetPath = await getSafeProjectTargetPath(settings, targetPath);
+    shell.showItemInFolder(safeTargetPath);
+  });
 }
 
 module.exports = {

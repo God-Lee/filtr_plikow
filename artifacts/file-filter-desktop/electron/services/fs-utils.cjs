@@ -1,5 +1,6 @@
 const fs = require("node:fs/promises");
 const { constants: fsConstants } = require("node:fs");
+const path = require("node:path");
 
 async function directoryExists(targetPath) {
   try {
@@ -19,7 +20,21 @@ async function pathExists(targetPath) {
   }
 }
 
+function normalizePathForComparison(targetPath) {
+  const resolvedPath = path.resolve(targetPath);
+  return process.platform === "win32" ? resolvedPath.toLowerCase() : resolvedPath;
+}
+
+function isPathInside(parentPath, childPath) {
+  const parent = normalizePathForComparison(parentPath);
+  const child = normalizePathForComparison(childPath);
+  const relative = path.relative(parent, child);
+
+  return relative === "" || (!!relative && !relative.startsWith("..") && !path.isAbsolute(relative));
+}
+
 module.exports = {
   directoryExists,
+  isPathInside,
   pathExists,
 };

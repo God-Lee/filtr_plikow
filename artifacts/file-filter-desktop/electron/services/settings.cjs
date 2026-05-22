@@ -96,20 +96,6 @@ function sanitizeTemplateField(field, aliasValue) {
   return null;
 }
 
-function getDefaultNamingViewDraft() {
-  return {
-    projectNumber: "",
-    phaseInput: "",
-    disciplineInput: "",
-    defaultRevision: "",
-    defaultRevisionInput: "",
-    defaultStatus: "",
-    workingFolder: "",
-    targetFolder: "",
-    ignoredSourcePathsByFolder: {},
-  };
-}
-
 function sanitizeDecodingTemplates(value) {
   if (!Array.isArray(value)) {
     return [];
@@ -142,40 +128,6 @@ function sanitizeDecodingTemplates(value) {
     .filter((item) => item.name && item.fields.length > 0);
 }
 
-function sanitizeNamingViewDraft(value) {
-  if (!value || typeof value !== "object") {
-    return getDefaultNamingViewDraft();
-  }
-
-  const ignoredSourcePathsByFolder =
-    value.ignoredSourcePathsByFolder && typeof value.ignoredSourcePathsByFolder === "object"
-      ? Object.fromEntries(
-          Object.entries(value.ignoredSourcePathsByFolder)
-            .filter(([folderPath, paths]) => typeof folderPath === "string" && Array.isArray(paths))
-            .map(([folderPath, paths]) => [
-              folderPath,
-              Array.from(
-                new Set(
-                  paths.filter((targetPath) => typeof targetPath === "string" && targetPath.trim().length > 0),
-                ),
-              ),
-            ]),
-        )
-      : {};
-
-  return {
-    projectNumber: typeof value.projectNumber === "string" ? value.projectNumber : "",
-    phaseInput: typeof value.phaseInput === "string" ? value.phaseInput : "",
-    disciplineInput: typeof value.disciplineInput === "string" ? value.disciplineInput : "",
-    defaultRevision: typeof value.defaultRevision === "string" ? value.defaultRevision : "",
-    defaultRevisionInput: typeof value.defaultRevisionInput === "string" ? value.defaultRevisionInput : "",
-    defaultStatus: typeof value.defaultStatus === "string" ? value.defaultStatus : "",
-    workingFolder: typeof value.workingFolder === "string" ? value.workingFolder : "",
-    targetFolder: typeof value.targetFolder === "string" ? value.targetFolder : "",
-    ignoredSourcePathsByFolder,
-  };
-}
-
 function sanitizeFavoriteProjects(value) {
   if (!Array.isArray(value)) {
     return [];
@@ -197,14 +149,14 @@ async function loadSettings() {
     return {
       projectsRoot: typeof parsed.projectsRoot === "string" ? parsed.projectsRoot : "",
       favoriteProjects: sanitizeFavoriteProjects(parsed.favoriteProjects),
-      namingViewDraft: sanitizeNamingViewDraft(parsed.namingViewDraft),
+      compactMode: parsed.compactMode === true,
       decodingTemplates: sanitizeDecodingTemplates(parsed.decodingTemplates),
     };
   } catch {
     return {
       projectsRoot: "",
       favoriteProjects: [],
-      namingViewDraft: getDefaultNamingViewDraft(),
+      compactMode: false,
       decodingTemplates: [],
     };
   }
@@ -214,7 +166,7 @@ async function saveSettings(settings) {
   const nextSettings = {
     projectsRoot: typeof settings.projectsRoot === "string" ? settings.projectsRoot : "",
     favoriteProjects: sanitizeFavoriteProjects(settings.favoriteProjects),
-    namingViewDraft: sanitizeNamingViewDraft(settings.namingViewDraft),
+    compactMode: settings.compactMode === true,
     decodingTemplates: sanitizeDecodingTemplates(settings.decodingTemplates),
   };
 
@@ -227,6 +179,5 @@ module.exports = {
   loadSettings,
   saveSettings,
   sanitizeFavoriteProjects,
-  sanitizeNamingViewDraft,
   sanitizeDecodingTemplates,
 };

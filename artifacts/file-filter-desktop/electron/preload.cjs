@@ -6,7 +6,7 @@ contextBridge.exposeInMainWorld("fileFilterApi", {
   saveNamingStandard: (values) => ipcRenderer.invoke("standard:save", values),
   chooseProjectsRoot: () => ipcRenderer.invoke("settings:chooseRoot"),
   updateFavoriteProjects: (favoriteProjects) => ipcRenderer.invoke("settings:updateFavorites", favoriteProjects),
-  updateNamingViewDraft: (namingViewDraft) => ipcRenderer.invoke("settings:updateNamingViewDraft", namingViewDraft),
+  updateCompactMode: (compactMode) => ipcRenderer.invoke("settings:updateCompactMode", compactMode),
   updateDecodingTemplates: (decodingTemplates) => ipcRenderer.invoke("settings:updateDecodingTemplates", decodingTemplates),
   listProjects: () => ipcRenderer.invoke("projects:list"),
   scanProject: (projectName) => ipcRenderer.invoke("projects:scan", projectName),
@@ -17,5 +17,7 @@ contextBridge.exposeInMainWorld("fileFilterApi", {
   copyNamingFiles: (items) => ipcRenderer.invoke("naming:copyFiles", items),
   openFile: (targetPath) => ipcRenderer.invoke("shell:openFile", targetPath),
   openFolder: (targetPath) => ipcRenderer.invoke("shell:openFolder", targetPath),
+  openProjectFile: (targetPath) => ipcRenderer.invoke("shell:openProjectFile", targetPath),
+  showProjectItemInFolder: (targetPath) => ipcRenderer.invoke("shell:showProjectItemInFolder", targetPath),
   getPathForDroppedFile: (file) => webUtils.getPathForFile(file),
 });

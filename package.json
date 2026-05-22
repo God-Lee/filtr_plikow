@@ -1,12 +1,13 @@
 {
-  "name": "file-code-filter",
+  "name": "znajdek",
   "version": "0.1.0",
-  "description": "Desktop file filter for Ekoinbud project folders",
+  "description": "Znajdek",
   "scripts": {
-    "dev": "pnpm --filter @workspace/file-filter-desktop run dev",
-    "typecheck": "pnpm --filter @workspace/file-filter-desktop run typecheck",
-    "build": "pnpm --filter @workspace/file-filter-desktop run build",
-    "dist": "pnpm --filter @workspace/file-filter-desktop run dist"
+    "dev": "pnpm --filter @workspace/znajdek-desktop run dev",
+    "test": "pnpm --filter @workspace/znajdek-desktop run test",
+    "typecheck": "pnpm --filter @workspace/znajdek-desktop run typecheck",
+    "build": "pnpm --filter @workspace/znajdek-desktop run build",
+    "dist": "pnpm --filter @workspace/znajdek-desktop run dist"
   },
   "private": true
 }

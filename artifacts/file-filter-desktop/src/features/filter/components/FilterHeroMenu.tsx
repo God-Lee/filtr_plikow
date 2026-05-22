@@ -14,9 +14,11 @@ type HeroMenuProps = {
 
 type FilterHeroMenuProps = {
   canExportReport: boolean;
+  compactMode: boolean;
   exportLabel: string;
   onChooseRoot: () => void;
   onExportReport: () => void;
+  onToggleCompactMode: () => void;
 };
 
 type DecodingHeroMenuProps = {
@@ -24,14 +26,6 @@ type DecodingHeroMenuProps = {
   onEditDictionary: () => void;
   onRefreshDictionary: () => void;
   onManageTemplates: () => void;
-};
-
-type NamingHeroMenuProps = {
-  canRefreshWorkingFolder: boolean;
-  refreshWorkingFolderLabel: string;
-  canUndoLastOperation: boolean;
-  onRefreshWorkingFolder: () => void;
-  onUndoLastOperation: () => void;
 };
 
 type StandardHeroMenuProps = {
@@ -92,9 +86,11 @@ function HeroMenu({ expandedAriaLabel, collapsedAriaLabel, items }: HeroMenuProp
 
 export function FilterHeroMenu({
   canExportReport,
+  compactMode,
   exportLabel,
   onChooseRoot,
   onExportReport,
+  onToggleCompactMode,
 }: FilterHeroMenuProps) {
   return (
     <HeroMenu
@@ -103,6 +99,10 @@ export function FilterHeroMenu({
       items={[
         { label: "Wybierz folder źródłowy", onSelect: onChooseRoot },
         { label: exportLabel, onSelect: onExportReport, disabled: !canExportReport },
+        {
+          label: compactMode ? "Wyłącz tryb kompaktowy" : "Włącz tryb kompaktowy",
+          onSelect: onToggleCompactMode,
+        },
       ]}
     />
   );
@@ -122,33 +122,6 @@ export function DecodingHeroMenu({
         { label: "Edytuj słownik", onSelect: onEditDictionary, disabled: !dictionaryPath },
         { label: "Odśwież słownik", onSelect: onRefreshDictionary },
         { label: "Menedżer szablonów", onSelect: onManageTemplates },
-      ]}
-    />
-  );
-}
-
-export function NamingHeroMenu({
-  canRefreshWorkingFolder,
-  refreshWorkingFolderLabel,
-  canUndoLastOperation,
-  onRefreshWorkingFolder,
-  onUndoLastOperation,
-}: NamingHeroMenuProps) {
-  return (
-    <HeroMenu
-      expandedAriaLabel="Zwiń menu nazewnictwa"
-      collapsedAriaLabel="Rozwiń menu nazewnictwa"
-      items={[
-        {
-          label: refreshWorkingFolderLabel,
-          onSelect: onRefreshWorkingFolder,
-          disabled: !canRefreshWorkingFolder,
-        },
-        {
-          label: "Cofnij ostatnią operację",
-          onSelect: onUndoLastOperation,
-          disabled: !canUndoLastOperation,
-        },
       ]}
     />
   );

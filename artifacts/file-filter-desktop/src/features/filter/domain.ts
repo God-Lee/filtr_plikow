@@ -74,7 +74,8 @@ export const INITIAL_EXPANDED_GROUPS = Object.fromEntries(
 ) as Record<string, boolean>;
 
 export function buildFavoriteProjectCard(projectName: string): FavoriteProjectCard {
-  const [number = projectName, label = projectName] = projectName.split("_");
+  const [number = projectName, ...labelParts] = projectName.split("_");
+  const label = labelParts.length > 0 ? labelParts.join(" ") : projectName;
 
   return {
     projectName,

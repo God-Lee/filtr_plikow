@@ -67,7 +67,7 @@ function sanitizeRevisionSection(value, fallback) {
   const entries = Object.entries(value)
     .filter(([code, label]) => typeof code === "string" && typeof label === "string")
     .map(([code, label]) => [normalizeCode(code), normalizeLabel(label)])
-    .filter(([code, label]) => code && label);
+    .filter(([code, label]) => code && label && code !== "W0X");
 
   if (entries.length === 0) {
     return { ...fallback };

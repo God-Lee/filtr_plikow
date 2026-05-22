@@ -1,6 +1,7 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { directoryExists } = require("./fs-utils.cjs");
+const { directoryExists, isPathInside } = require("./fs-utils.cjs");
+const { buildAllowedSegmentValues, parseFileName } = require("./file-name-rules.cjs");
 const { loadNamingStandard } = require("./standard-config.cjs");
 
 const SOURCE_FOLDERS = [
@@ -19,57 +20,34 @@ const DISCIPLINE_FOLDERS = [
 
 const IGNORED_EXTENSIONS = new Set([".bak", ".dwl", ".dwl2", ".log", ".pat", ".pcp"]);
 const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png"]);
-
-const SEGMENT_RULES = [
-  /^\d{5}$/,
-  /^[A-Z0-9]{2,4}$/,
-  /^[A-Z0-9]{1,4}$/,
-  /^[A-Z0-9]{2,5}$/,
-  /^[A-Z0-9]{1,4}$/,
-  /^[A-Z]\d{2}$/,
-  /^[A-Z][A-Z0-9]{2,3}$/,
-  /^[A-Z][A-Z0-9]{1,3}$/,
-];
-
-const SEGMENT_KEYS = [
-  "projectNumber",
-  "phase",
-  "disciplineCode",
-  "documentType",
-  "level",
-  "drawingNumber",
-  "revision",
-  "status",
-];
-
-const SEGMENT_DISPLAY_NAMES = {
-  projectNumber: "Numer projektu",
-  phase: "Faza",
-  disciplineCode: "Branża",
-  documentType: "Typ",
-  level: "Poziom",
-  drawingNumber: "Numer",
-  revision: "Rewizja",
-  status: "Status",
-};
-
-function buildAllowedSegmentValues(namingStandards) {
-  return {
-    phase: new Set(Object.keys(namingStandards.phases)),
-    disciplineCode: new Set(Object.keys(namingStandards.disciplines)),
-    documentType: new Set(Object.keys(namingStandards.documentTypes)),
-    level: new Set(Object.keys(namingStandards.levels)),
-    status: new Set(Object.keys(namingStandards.statuses)),
-  };
-}
+const PROJECT_DESIGN_FOLDER = "4. Projektowanie";
 
 async function listProjects(projectsRoot) {
+  await assertProjectsRootAvailable(projectsRoot);
   const entries = await fs.readdir(projectsRoot, { withFileTypes: true });
+  const projectNames = [];
 
-  return entries
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .sort((left, right) => left.localeCompare(right, "pl"));
+  for (const entry of entries) {
+    if (!entry.isDirectory()) {
+      continue;
+    }
+
+    if (!(await hasRequiredProjectSourceFolders(path.join(projectsRoot, entry.name)))) {
+      continue;
+    }
+
+    projectNames.push(entry.name);
+  }
+
+  return projectNames.sort((left, right) => left.localeCompare(right, "pl"));
+}
+
+async function hasRequiredProjectSourceFolders(projectPath) {
+  const projectDesignPath = path.join(projectPath, PROJECT_DESIGN_FOLDER);
+  const requiredFolders = SOURCE_FOLDERS.map((source) => path.join(projectDesignPath, source.folderName));
+  const existingFolders = await Promise.all(requiredFolders.map((folderPath) => directoryExists(folderPath)));
+
+  return existingFolders.every(Boolean);
 }
 
 function getProjectNumber(projectName) {
@@ -77,117 +55,40 @@ function getProjectNumber(projectName) {
   return match ? match[1] : null;
 }
 
-function isDrawingNumberValidForDiscipline(disciplineCode, drawingNumber) {
-  const disciplinePrefix = disciplineCode?.[0];
-  const drawingPrefix = drawingNumber?.[0];
-
-  if (!disciplinePrefix || !drawingPrefix) {
-    return false;
+async function getRealPath(targetPath, missingMessage) {
+  try {
+    return await fs.realpath(targetPath);
+  } catch {
+    throw new Error(missingMessage);
   }
-
-  return drawingPrefix === "X" || drawingPrefix === disciplinePrefix;
 }
 
-function isRevisionCodeValid(revision) {
-  return /^R\d{2}$/.test(revision ?? "") || (/^W\d{2}$/.test(revision ?? "") && revision !== "W00");
+async function assertProjectsRootAvailable(projectsRoot) {
+  if (!projectsRoot) {
+    throw new Error("Najpierw wybierz folder ESP - Realizacje.");
+  }
+
+  return getRealPath(projectsRoot, "Wybrany folder projektów nie jest dostępny. Wybierz folder ponownie.");
 }
 
-function buildParsedSegments(segments, invalidSegmentKey) {
-  return Object.fromEntries(
-    SEGMENT_KEYS.map((key, index) => [key, key === invalidSegmentKey ? null : (segments[index] ?? null)]),
-  );
-}
-
-function summarizeSegmentIssues(segmentIssues) {
-  return `Błędy w segmentach:\n${Array.from(segmentIssues.entries())
-    .map(([segmentKey, issue]) => `- ${SEGMENT_DISPLAY_NAMES[segmentKey]} (${issue})`)
-    .join("\n")}`;
-}
-
-function parseFileName(filename, projectNumber, allowedSegmentValues) {
-  const extension = path.extname(filename);
-  const baseName = path.basename(filename, extension);
-  const segments = baseName.split("-").map((segment) => segment.trim());
-  const parsedSegments = buildParsedSegments(segments);
-
-  if (segments.length !== SEGMENT_RULES.length) {
-    return {
-      isValid: false,
-      invalidReason: `Oczekiwano ${SEGMENT_RULES.length} segmentów oddzielonych '-'`,
-      baseName,
-      extension,
-      rawSegments: segments,
-      parsedSegments,
-    };
+async function getValidatedProjectPath(projectsRoot, projectName) {
+  if (typeof projectName !== "string" || projectName.trim().length === 0) {
+    throw new Error("Wybierz projekt do skanowania.");
   }
 
-  const segmentIssues = new Map();
-
-  for (let index = 0; index < SEGMENT_RULES.length; index += 1) {
-    const value = segments[index]?.trim() ?? "";
-    if (!value || !SEGMENT_RULES[index].test(value)) {
-      const segmentKey = SEGMENT_KEYS[index];
-      segmentIssues.set(segmentKey, "ma nieprawidłowy format");
-    }
+  const projectsRootRealPath = await assertProjectsRootAvailable(projectsRoot);
+  const projectNames = await listProjects(projectsRoot);
+  if (!projectNames.includes(projectName)) {
+    throw new Error("Nie znaleziono projektu w wybranym folderze ESP - Realizacje.");
   }
 
-  if (projectNumber && segments[0] !== projectNumber) {
-    segmentIssues.set("projectNumber", "nie zgadza się z wybranym projektem");
+  const projectPath = path.join(projectsRoot, projectName);
+  const projectRealPath = await getRealPath(projectPath, "Wybrany projekt nie jest dostępny.");
+  if (!isPathInside(projectsRootRealPath, projectRealPath)) {
+    throw new Error("Projekt musi znajdować się w wybranym folderze ESP - Realizacje.");
   }
 
-  for (const [segmentKey, allowedValues] of Object.entries(allowedSegmentValues)) {
-    if (segmentIssues.has(segmentKey)) {
-      continue;
-    }
-
-    if (!allowedValues.has(parsedSegments[segmentKey])) {
-      segmentIssues.set(segmentKey, "ma nieznaną wartość");
-    }
-  }
-
-  if (!segmentIssues.has("revision") && !isRevisionCodeValid(parsedSegments.revision)) {
-    segmentIssues.set("revision", "ma nieprawidłowy format");
-  }
-
-  if (
-    !segmentIssues.has("disciplineCode") &&
-    !segmentIssues.has("drawingNumber") &&
-    !isDrawingNumberValidForDiscipline(parsedSegments.disciplineCode, parsedSegments.drawingNumber)
-  ) {
-    segmentIssues.set("drawingNumber", "musi zaczynać się od pierwszej litery branży albo od X");
-  }
-
-  if (segmentIssues.size === 1) {
-    const [[segmentKey, issue]] = Array.from(segmentIssues.entries());
-    return {
-      isValid: false,
-      invalidReason: `Segment „${SEGMENT_DISPLAY_NAMES[segmentKey]}” ${issue}`,
-      baseName,
-      extension,
-      rawSegments: segments,
-      parsedSegments: buildParsedSegments(segments, segmentKey),
-    };
-  }
-
-  if (segmentIssues.size > 1) {
-    return {
-      isValid: false,
-      invalidReason: summarizeSegmentIssues(segmentIssues),
-      baseName,
-      extension,
-      rawSegments: segments,
-      parsedSegments: null,
-    };
-  }
-
-  return {
-    isValid: true,
-    invalidReason: null,
-    baseName,
-    extension,
-    rawSegments: segments,
-    parsedSegments,
-  };
+  return projectPath;
 }
 
 function buildMislocatedImageResult(filename) {
@@ -209,13 +110,9 @@ function getFileCreatedAt(stats) {
 }
 
 async function scanProject(projectsRoot, projectName) {
-  if (!projectsRoot) {
-    throw new Error("Najpierw wybierz folder ESP - Realizacje.");
-  }
-
-  const projectPath = path.join(projectsRoot, projectName);
+  const projectPath = await getValidatedProjectPath(projectsRoot, projectName);
   const projectNumber = getProjectNumber(projectName);
-  const projectDesignPath = path.join(projectPath, "4. Projektowanie");
+  const projectDesignPath = path.join(projectPath, PROJECT_DESIGN_FOLDER);
   const namingStandardConfig = await loadNamingStandard();
   const allowedSegmentValues = buildAllowedSegmentValues(namingStandardConfig.activeValues);
 

@@ -10,8 +10,43 @@ type FilterViewProps = {
 };
 
 export function FilterView({ onDecodeSelected, workspace }: FilterViewProps) {
+  const projectControls = (
+    <FilterControls
+      filteredProjects={workspace.filteredProjects}
+      highlightedProjectIndex={workspace.highlightedProjectIndex}
+      loadingProjects={workspace.loadingProjects}
+      onFavoriteToggle={() => void workspace.handleFavoriteToggle()}
+      onProjectQueryChange={workspace.setProjectQuery}
+      onProjectSelect={(project) => void workspace.handleProjectSelect(project)}
+      projectOptionRefs={workspace.projectOptionRefs}
+      projectPickerOpen={workspace.projectPickerOpen}
+      projectPickerRef={workspace.projectPickerRef}
+      projectQuery={workspace.projectQuery}
+      projectsRoot={workspace.projectsRoot}
+      selectedProject={workspace.selectedProject}
+      selectedProjectIsFavorite={workspace.selectedProjectIsFavorite}
+      setHighlightedProjectIndex={workspace.setHighlightedProjectIndex}
+      setProjectPickerOpen={workspace.setProjectPickerOpen}
+    />
+  );
+
   return (
     <>
+      {workspace.compactMode ? (
+        <div className="compact-edge-actions">
+          <button
+            type="button"
+            className="compact-edge-trigger compact-exit-trigger"
+            onClick={() => void workspace.handleCompactModeToggle(false)}
+          >
+            <span>Tryb kompaktowy</span>
+          </button>
+          <div className="compact-sidebar-trigger" aria-hidden="true">
+            <span>Filtry</span>
+          </div>
+        </div>
+      ) : null}
+
       {workspace.errorMessage ? <div className="banner error">{workspace.errorMessage}</div> : null}
       {workspace.reportMessage ? (
         <div className={`banner ${workspace.reportMessageType}`}>{workspace.reportMessage}</div>
@@ -24,23 +59,7 @@ export function FilterView({ onDecodeSelected, workspace }: FilterViewProps) {
 
       <main className="layout filter-workspace-layout">
         <div className="filter-sidebar-stack">
-          <FilterControls
-            filteredProjects={workspace.filteredProjects}
-            highlightedProjectIndex={workspace.highlightedProjectIndex}
-            loadingProjects={workspace.loadingProjects}
-            onFavoriteToggle={() => void workspace.handleFavoriteToggle()}
-            onProjectQueryChange={workspace.setProjectQuery}
-            onProjectSelect={(project) => void workspace.handleProjectSelect(project)}
-            projectOptionRefs={workspace.projectOptionRefs}
-            projectPickerOpen={workspace.projectPickerOpen}
-            projectPickerRef={workspace.projectPickerRef}
-            projectQuery={workspace.projectQuery}
-            projectsRoot={workspace.projectsRoot}
-            selectedProject={workspace.selectedProject}
-            selectedProjectIsFavorite={workspace.selectedProjectIsFavorite}
-            setHighlightedProjectIndex={workspace.setHighlightedProjectIndex}
-            setProjectPickerOpen={workspace.setProjectPickerOpen}
-          />
+          {workspace.compactMode ? null : projectControls}
 
           <FiltersPanel
             activeFilterCount={workspace.activeFilterCount}
@@ -69,13 +88,15 @@ export function FilterView({ onDecodeSelected, workspace }: FilterViewProps) {
           dateFilters={workspace.dateFilters}
           onClearSelection={workspace.clearSelectedFiles}
           onDecodeSelected={onDecodeSelected}
-          onOpenFile={(targetPath) => void fileFilterApi.openFile(targetPath)}
-          onOpenFolder={(targetPath) => void fileFilterApi.openFolder(targetPath)}
+          onOpenFile={(targetPath) => void fileFilterApi.openProjectFile(targetPath)}
           onRefreshProject={() => void workspace.handleRefreshCurrentProject()}
+          onSearchQueryChange={workspace.setSearchQuery}
           onSetDateFilter={workspace.setDateFilter}
+          onShowInFolder={(targetPath) => void fileFilterApi.showProjectItemInFolder(targetPath)}
           onToggleColumnVisibility={workspace.toggleColumnVisibility}
           onToggleSelectedOnly={workspace.toggleSelectedOnly}
           resultsCountLabel={workspace.resultsCountLabel}
+          searchQuery={workspace.searchQuery}
           scanResult={workspace.scanResult}
           scanning={workspace.scanning}
           selectedFileIds={workspace.selectedFileIds}

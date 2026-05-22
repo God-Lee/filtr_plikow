@@ -82,22 +82,10 @@ export type DecodingTemplate = {
   fields: DecodingTemplateField[];
 };
 
-export type NamingViewDraft = {
-  projectNumber: string;
-  phaseInput: string;
-  disciplineInput: string;
-  defaultRevision: string;
-  defaultRevisionInput: string;
-  defaultStatus: string;
-  workingFolder: string;
-  targetFolder: string;
-  ignoredSourcePathsByFolder: Record<string, string[]>;
-};
-
 export type AppSettings = {
   projectsRoot: string;
   favoriteProjects: string[];
-  namingViewDraft: NamingViewDraft;
+  compactMode: boolean;
   decodingTemplates: DecodingTemplate[];
 };
 
@@ -213,12 +201,6 @@ export type FavoriteProjectCard = {
   label: string;
 };
 
-export type NamingHeroMenuState = {
-  canRefreshWorkingFolder: boolean;
-  refreshWorkingFolderLabel: string;
-  canUndoLastOperation: boolean;
-};
-
 export type NamingFolderFile = {
   id: string;
   fileName: string;
@@ -323,7 +305,7 @@ export interface FileFilterApi {
   saveNamingStandard: (values: NamingStandardsData) => Promise<NamingStandardConfig>;
   chooseProjectsRoot: () => Promise<AppSettings>;
   updateFavoriteProjects: (favoriteProjects: string[]) => Promise<AppSettings>;
-  updateNamingViewDraft: (namingViewDraft: NamingViewDraft) => Promise<AppSettings>;
+  updateCompactMode: (compactMode: boolean) => Promise<AppSettings>;
   updateDecodingTemplates: (decodingTemplates: DecodingTemplate[]) => Promise<AppSettings>;
   listProjects: () => Promise<string[]>;
   scanProject: (projectName: string) => Promise<ScanResult>;
@@ -336,6 +318,8 @@ export interface FileFilterApi {
   copyNamingFiles: (items: FileCopyItem[]) => Promise<{ copiedCount: number }>;
   openFile: (targetPath: string) => Promise<void>;
   openFolder: (targetPath: string) => Promise<void>;
+  openProjectFile: (targetPath: string) => Promise<void>;
+  showProjectItemInFolder: (targetPath: string) => Promise<void>;
   getPathForDroppedFile: (file: File) => string;
 }
 

@@ -191,7 +191,7 @@ function formatFileDate(value: string | null | undefined) {
 function renderColumnCell(
   file: FileRecord,
   columnKey: FilterColumnKey,
-  onOpenFolder: (targetPath: string) => void,
+  onShowInFolder: (targetPath: string) => void,
 ) {
   switch (columnKey) {
     case "fileName":
@@ -201,9 +201,9 @@ function renderColumnCell(
             <button
               type="button"
               className="file-name-button"
-              onClick={() => onOpenFolder(file.folderPath)}
-              aria-label={`Otwórz folder dla pliku ${file.fileName}`}
-              data-tooltip="Kliknij aby otworzyć folder"
+              onClick={() => onShowInFolder(file.absolutePath)}
+              aria-label={`Pokaż plik ${file.fileName} w folderze`}
+              data-tooltip="Kliknij, aby pokazać plik w folderze"
             >
               {file.fileName}
             </button>
@@ -265,12 +265,14 @@ type ResultsTableProps = {
   onClearSelection: () => void;
   onDecodeSelected: () => void;
   onOpenFile: (targetPath: string) => void;
-  onOpenFolder: (targetPath: string) => void;
   onRefreshProject: () => void;
+  onSearchQueryChange: (value: string) => void;
   onSetDateFilter: (dateKey: DateFilterKey, filter: DateFilterValue | null) => void;
+  onShowInFolder: (targetPath: string) => void;
   onToggleColumnVisibility: (columnKey: FilterColumnKey) => void;
   onToggleSelectedOnly: (checked: boolean) => void;
   resultsCountLabel: string;
+  searchQuery: string;
   scanResult: ScanResult | null;
   scanning: boolean;
   selectedFileIds: string[];
@@ -289,12 +291,14 @@ export function ResultsTable({
   onClearSelection,
   onDecodeSelected,
   onOpenFile,
-  onOpenFolder,
   onRefreshProject,
+  onSearchQueryChange,
   onSetDateFilter,
+  onShowInFolder,
   onToggleColumnVisibility,
   onToggleSelectedOnly,
   resultsCountLabel,
+  searchQuery,
   scanResult,
   scanning,
   selectedFileIds,
@@ -313,6 +317,7 @@ export function ResultsTable({
   const [draggedColumnKey, setDraggedColumnKey] = useState<FilterColumnKey | null>(null);
   const [dragOverColumnKey, setDragOverColumnKey] = useState<FilterColumnKey | null>(null);
   const [dateMenu, setDateMenu] = useState<{ key: DateFilterKey; x: number; y: number } | null>(null);
+  const [missingFoldersOpen, setMissingFoldersOpen] = useState(false);
   const [customDateRange, setCustomDateRange] = useState({ from: "", to: "" });
   const suppressNextSortClickRef = useRef(false);
   const columnsMenuRef = useRef<HTMLDivElement | null>(null);
@@ -512,21 +517,34 @@ export function ResultsTable({
     }
   }, [columnOrder]);
 
+  useEffect(() => {
+    setMissingFoldersOpen(false);
+  }, [scanResult?.projectName, scanResult?.scannedAt]);
+
   return (
     <section className="results-panel" ref={resultsPanelRef}>
       {scanResult ? (
         <div className="panel-header">
           <div>
-            <h2>{scanResult.projectName}</h2>
-            <FilterSummaryBar
-              className="filter-summary-bar-inline"
-              onToggleSelectedOnly={onToggleSelectedOnly}
-              resultsCountLabel={resultsCountLabel}
-              scannedAt={new Date(scanResult.scannedAt).toLocaleString("pl-PL")}
-              selectedFilesCount={selectedFilesCount}
-              showSelectedOnly={showSelectedOnly}
-            />
+            <div className="results-title-row">
+              <h2>{scanResult.projectName}</h2>
+              <FilterSummaryBar
+                className="filter-summary-bar-inline"
+                onToggleSelectedOnly={onToggleSelectedOnly}
+                resultsCountLabel={resultsCountLabel}
+                scannedAt={new Date(scanResult.scannedAt).toLocaleString("pl-PL")}
+                selectedFilesCount={selectedFilesCount}
+                showSelectedOnly={showSelectedOnly}
+              />
+            </div>
           </div>
+          <label className="compact-file-search-field" aria-label="Szukaj plików">
+            <input
+              value={searchQuery}
+              onChange={(event) => onSearchQueryChange(event.target.value)}
+              placeholder="Szukaj plików..."
+            />
+          </label>
           <div className="results-selection-actions">
             <button
               type="button"
@@ -659,8 +677,30 @@ export function ResultsTable({
       ) : null}
 
       {scanResult?.missingFolders?.length ? (
-        <div className="banner muted">
-          Niektóre oczekiwane foldery nie istniały w projekcie. To nie blokuje działania programu, ale warto to sprawdzić.
+        <div className="banner muted scan-warning">
+          <div className="scan-warning-header">
+            <div>
+              <strong>
+                Nie znaleziono {scanResult.missingFolders.length} oczekiwanych{" "}
+                {scanResult.missingFolders.length === 1 ? "folderu" : "folderów"} w tym projekcie.
+              </strong>
+              <span>Wyniki mogą być niepełne.</span>
+            </div>
+            <button
+              type="button"
+              className="link-button"
+              onClick={() => setMissingFoldersOpen((current) => !current)}
+            >
+              {missingFoldersOpen ? "Ukryj szczegóły" : "Pokaż szczegóły"}
+            </button>
+          </div>
+          {missingFoldersOpen ? (
+            <ul className="missing-folder-list">
+              {scanResult.missingFolders.map((folderPath) => (
+                <li key={folderPath}>{folderPath}</li>
+              ))}
+            </ul>
+          ) : null}
         </div>
       ) : null}
 
@@ -814,7 +854,7 @@ export function ResultsTable({
                           aria-label={`Zaznacz plik ${file.fileName}`}
                         />
                       </td>
-                      {visibleColumns.map((column) => renderColumnCell(file, column.key, onOpenFolder))}
+                      {visibleColumns.map((column) => renderColumnCell(file, column.key, onShowInFolder))}
                       <td className="column-actions">
                         <div className="actions">
                           <button onClick={() => onOpenFile(file.absolutePath)}>Otwórz plik</button>

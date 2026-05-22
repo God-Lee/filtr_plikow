@@ -22,7 +22,7 @@ Ten plik jest źródłem prawdy dla decyzji UI w tym projekcie i w kolejnych ite
 ## Stałe strefy layoutu
 
 - Górny hero bar jest stałym kontenerem aplikacji. Jego wysokość i główne proporcje nie mogą zależeć od liczby ulubionych projektów ani od aktywnego widoku.
-- Lewy górny blok hero, czyli miejsce na przycisk menu, nazwę modułu i znak `ekoinbud`, ma stałą szerokość, wysokość i położenie.
+- Lewy górny blok hero, czyli miejsce na przycisk menu, nazwę modułu i znak `Znajdek`, ma stałą szerokość, wysokość i położenie.
 - Prawa część hero może zmieniać zawartość, ale nie może wypychać, ściskać ani przesuwać lewego bloku.
 - Obszar na ulubione projekty musi być zaprojektowany na stan docelowy, a nie na minimalny. Jeśli wspieramy do `10` kart, kontener ma od początku mieć wymiar gotowy na dwa rzędy.
 - Jeśli w danym widoku nie ma ulubionych lub innej zawartości w środku hero, zostawiamy stałą, pustą przestrzeń zamiast zmieniać wysokość lub rytm całej belki.

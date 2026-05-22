@@ -66,6 +66,16 @@ Ten plik służy do zapisywania ustaleń, które mają zatrzymać powracanie do 
 - Wpływ na UI: tryb administracyjny nie powinien sugerować, że zmiana struktury standardu jest równie lekka jak dopisanie jednego kodu.
 - Wpływ techniczny: każda taka zmiana wymaga przeglądu modelu domeny, słowników, parserów oraz zgodności między modułami.
 
+### D-008 Moduł Nazwij jako placeholder
+
+- Status: aktywna
+- Data: 2026-05-22
+- Decyzja: w głównej aplikacji Znajdek moduł `Nazwij` pozostaje placeholderem pod przyszłe połączenie z Plikonazywaczem.
+- Powód: Plikonazywacz jest osobną aplikacją i nie przywracamy starego widoku nazewnictwa do Znajdka.
+- Konsekwencje: stare API i stan `NamingView` nie są częścią głównego Znajdka.
+- Wpływ na UI: nawigacja nadal pokazuje `Nazwij`, ale widok informuje o przyszłym module.
+- Wpływ techniczny: współdzielone funkcje domenowe zostają tylko tam, gdzie używają ich `Odkoduj` i `Standard`.
+
 ## Tematy do doprecyzowania
 
 - Minimalna szerokość, którą oficjalnie wspieramy bez kompromisów.

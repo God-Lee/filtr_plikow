@@ -124,6 +124,10 @@ function Convert-ValuesToMap {
     }
 
     if ($trimmed -match '^([A-Z0-9]+)\s*-\s*(.+)$') {
+      if ($matches[1] -eq "W0X") {
+        continue
+      }
+
       $result[$matches[1]] = $trimmed
     }
   }

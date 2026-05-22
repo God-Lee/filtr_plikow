@@ -1,21 +1,15 @@
 import { Suspense, lazy, useEffect, useState } from "react";
 import type { DecodeSourceFile } from "./app/types";
 import type { AppView } from "./app/types";
-import type { NamingHeroMenuState } from "./app/types";
+import znajdekLogo from "./assets/znajdek-logo.png";
 import { loadRuntimeNamingStandard, useNamingStandardVersion } from "./app/standard-config";
 import {
   DecodingHeroMenu,
   FilterHeroMenu,
-  NamingHeroMenu,
   StandardHeroMenu,
 } from "./features/filter/components/FilterHeroMenu";
 import { FilterView } from "./features/filter/FilterView";
 import { useFilterWorkspace } from "./features/filter/useFilterWorkspace";
-
-const NamingView = lazy(async () => {
-  const module = await import("./NamingView");
-  return { default: module.NamingView };
-});
 
 const DecodingView = lazy(async () => {
   const module = await import("./DecodingView");
@@ -124,14 +118,7 @@ function AppReady() {
   const [decodingDictionaryPath, setDecodingDictionaryPath] = useState("");
   const [refreshDecodingDictionaryToken, setRefreshDecodingDictionaryToken] = useState(0);
   const [openDecodingTemplateManagerToken, setOpenDecodingTemplateManagerToken] = useState(0);
-  const [refreshNamingWorkingFolderToken, setRefreshNamingWorkingFolderToken] = useState(0);
-  const [undoNamingOperationToken, setUndoNamingOperationToken] = useState(0);
   const [standardAdminMode, setStandardAdminMode] = useState(false);
-  const [namingHeroMenuState, setNamingHeroMenuState] = useState<NamingHeroMenuState>({
-    canRefreshWorkingFolder: false,
-    refreshWorkingFolderLabel: "Odśwież folder roboczy",
-    canUndoLastOperation: false,
-  });
   const workspace = useFilterWorkspace();
   const favoriteProjectsCount = workspace.visibleFavoriteProjects.length;
   const favoriteLayoutClass = `favorite-count-${Math.min(favoriteProjectsCount, 10)}`;
@@ -142,10 +129,10 @@ function AppReady() {
     setActiveView("decoding");
   }
 
-  const hasHeroMenu = true;
+  const hasHeroMenu = activeView !== "naming";
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${activeView === "filter" && workspace.compactMode ? "compact-mode" : ""}`}>
       <header className="hero-bar">
         <div className="hero-brand">
           <div className="hero-brand-copy">
@@ -155,8 +142,10 @@ function AppReady() {
                   <FilterHeroMenu
                     canExportReport={Boolean(workspace.scanResult && (workspace.scanResult.invalidCount ?? 0) > 0 && !workspace.exportingInvalidReport)}
                     exportLabel={workspace.exportingInvalidReport ? "Eksportowanie raportu..." : "Raport plików"}
+                    compactMode={workspace.compactMode}
                     onChooseRoot={() => void workspace.handleChooseRoot()}
                     onExportReport={() => void workspace.handleExportInvalidFilesReport()}
+                    onToggleCompactMode={() => void workspace.handleCompactModeToggle(!workspace.compactMode)}
                   />
                 ) : activeView === "decoding" ? (
                   <DecodingHeroMenu
@@ -165,14 +154,6 @@ function AppReady() {
                     onRefreshDictionary={() => setRefreshDecodingDictionaryToken((current) => current + 1)}
                     onManageTemplates={() => setOpenDecodingTemplateManagerToken((current) => current + 1)}
                   />
-                ) : activeView === "naming" ? (
-                  <NamingHeroMenu
-                    canRefreshWorkingFolder={namingHeroMenuState.canRefreshWorkingFolder}
-                    refreshWorkingFolderLabel={namingHeroMenuState.refreshWorkingFolderLabel}
-                    canUndoLastOperation={namingHeroMenuState.canUndoLastOperation}
-                    onRefreshWorkingFolder={() => setRefreshNamingWorkingFolderToken((current) => current + 1)}
-                    onUndoLastOperation={() => setUndoNamingOperationToken((current) => current + 1)}
-                  />
                 ) : activeView === "standard" ? (
                   <StandardHeroMenu
                     isAdminMode={standardAdminMode}
@@ -180,9 +161,8 @@ function AppReady() {
                   />
                 ) : null}
               </div>
-              <p className="hero-subtitle">Filtr plików projektowych</p>
+              <img className="hero-logo-mark znajdek-logo-mark" src={znajdekLogo} alt="Znajdek" />
             </div>
-            <EkoinbudLogo />
           </div>
         </div>
 
@@ -241,20 +221,12 @@ function AppReady() {
             onDecodeSelected={() => openDecodingView(workspace.selectedFiles)}
           />
         ) : activeView === "naming" ? (
-          <Suspense
-            fallback={
-              <div className="empty-state empty-state-compact">
-                <h3>Ładowanie widoku nazewnictwa...</h3>
-              </div>
-            }
-          >
-            <NamingView
-              selectedProjectName={workspace.selectedProject}
-              refreshWorkingFolderRequestToken={refreshNamingWorkingFolderToken}
-              undoLastOperationRequestToken={undoNamingOperationToken}
-              onHeroMenuStateChange={setNamingHeroMenuState}
-            />
-          </Suspense>
+          <section className="naming-placeholder-view">
+            <div className="empty-state empty-state-compact naming-placeholder">
+              <h3>Moduł Nazwij będzie dostępny jako Plikonazywacz.</h3>
+              <p>Ten widok jest zarezerwowany pod przyszłe połączenie z osobną aplikacją do nazywania plików.</p>
+            </div>
+          </section>
         ) : activeView === "decoding" ? (
           <Suspense
             fallback={

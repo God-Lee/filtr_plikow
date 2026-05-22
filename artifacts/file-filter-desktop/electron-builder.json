@@ -1,12 +1,15 @@
 {
-  "appId": "pl.ekoinbud.filefilter",
-  "productName": "Filtr Plikow",
+  "appId": "pl.goodlewski.znajdek",
+  "productName": "Znajdek",
   "directories": {
     "output": "release"
   },
+  "afterPack": "scripts/patch-windows-exe-icon.cjs",
   "files": [
     "dist/**/*",
     "electron/**/*",
+    "!electron/**/*.test.cjs",
+    "build/icon.ico",
     "shared/**/*",
     "package.json"
   ],
@@ -17,15 +20,26 @@
     }
   ],
   "win": {
+    "icon": "build/icon.ico",
     "signAndEditExecutable": false,
     "target": [
       {
-        "target": "portable",
+        "target": "nsis",
         "arch": ["x64"]
       }
     ]
   },
-  "portable": {
-    "artifactName": "Filtr-Plikow-${version}.exe"
+  "nsis": {
+    "artifactName": "Znajdek-Setup-${version}.exe",
+    "oneClick": false,
+    "perMachine": true,
+    "allowElevation": true,
+    "allowToChangeInstallationDirectory": false,
+    "include": "build/installer.nsh",
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "Znajdek",
+    "runAfterFinish": true,
+    "deleteAppDataOnUninstall": false
   }
 }

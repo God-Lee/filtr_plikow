@@ -38,8 +38,7 @@
     "revisions":  {
                       "R00":  "R00 - Rewizja \"zerowa\" (domyślna)",
                       "R01":  "R01 - pierwsza rewizja",
-                      "W01":  "W01 - pierwsza wersja koncepcji (domyślna)",
-                      "W0X":  "W0X - kolejne wersje koncepcji"
+                      "W01":  "W01 - pierwsza wersja koncepcji (domyślna)"
                   },
     "documentTypes":  {
                           "AOP":  "AOP - Analiza optymalizacyjno-porównawcza",

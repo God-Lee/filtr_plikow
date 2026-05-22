@@ -4,7 +4,7 @@ Ten plik uzupełniamy przed większą iteracją. Ma ograniczać liczbę zmian "w
 
 ## Nazwa projektu
 
-Filtr plików
+Znajdek
 
 ## Jednozdaniowy cel
 
