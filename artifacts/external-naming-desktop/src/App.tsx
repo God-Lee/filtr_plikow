@@ -33,6 +33,27 @@ import wordIconUrl from "../../file-filter-desktop/src/assets/extension-icons/wo
 const SESSION_VERSION = 1;
 type ExtensionFilter = "pdf" | "dwg" | "word" | "excel" | "other";
 type SourceSortDirection = "asc" | "desc" | null;
+type WizardStepId = "project" | "discipline" | "phase" | "building" | "revision" | "status" | "folder" | "files" | "export";
+
+type WizardStep = {
+  id: WizardStepId;
+  label: string;
+};
+
+type WizardStepStatus = "pending" | "active" | "done" | "skipped" | "missing";
+
+const MANUAL_CHOICE_VALUE = "__manual__";
+
+const BASE_WIZARD_STEPS: WizardStep[] = [
+  { id: "project", label: "Projekt" },
+  { id: "discipline", label: "Branża" },
+  { id: "phase", label: "Faza" },
+  { id: "revision", label: "Rewizja" },
+  { id: "status", label: "Status" },
+  { id: "folder", label: "Folder roboczy" },
+  { id: "export", label: "Folder docelowy" },
+  { id: "files", label: "Przygotowanie plików" },
+];
 
 const EXTENSION_FILTERS: Array<{
   id: ExtensionFilter;
@@ -77,6 +98,71 @@ function sanitizeLoadedSession(session: AppSession | null): AppSession | null {
         })),
       })),
   };
+}
+
+function getWizardSteps(project: SessionProject | null): WizardStep[] {
+  if (project?.profile.namingStandardVersion !== 4) {
+    return BASE_WIZARD_STEPS;
+  }
+
+  const phaseIndex = BASE_WIZARD_STEPS.findIndex((step) => step.id === "phase");
+  return [
+    ...BASE_WIZARD_STEPS.slice(0, phaseIndex + 1),
+    { id: "building", label: "Budynek" },
+    ...BASE_WIZARD_STEPS.slice(phaseIndex + 1),
+  ];
+}
+
+function isFolderStep(stepId: WizardStepId) {
+  return stepId === "folder" || stepId === "export";
+}
+
+function isStepComplete(stepId: WizardStepId, project: SessionProject | null, outputRoot: string) {
+  if (stepId === "project") return Boolean(project);
+  if (stepId === "discipline") return Boolean(project?.defaults.discipline);
+  if (stepId === "phase") return Boolean(project?.defaults.phase);
+  if (stepId === "building") return project?.profile.namingStandardVersion !== 4 || Boolean(project?.defaults.building);
+  if (stepId === "revision") return Boolean(project?.defaults.revision);
+  if (stepId === "status") return Boolean(project?.defaults.status);
+  if (stepId === "folder") return Boolean(project?.workingFolder);
+  if (stepId === "export") return Boolean(outputRoot);
+  return false;
+}
+
+function getStepStatus({
+  activeStepIndex,
+  handledStepIds,
+  index,
+  outputRoot,
+  project,
+  sessionRestored,
+  stepId,
+}: {
+  activeStepIndex: number;
+  handledStepIds: Set<WizardStepId>;
+  index: number;
+  outputRoot: string;
+  project: SessionProject | null;
+  sessionRestored: boolean;
+  stepId: WizardStepId;
+}): WizardStepStatus {
+  if (index === activeStepIndex) {
+    return "active";
+  }
+
+  if (index > activeStepIndex) {
+    return "pending";
+  }
+
+  if (sessionRestored || handledStepIds.has(stepId)) {
+    return "done";
+  }
+
+  if ((stepId === "project" || isFolderStep(stepId)) && isStepComplete(stepId, project, outputRoot)) {
+    return "done";
+  }
+
+  return isFolderStep(stepId) ? "missing" : "skipped";
 }
 
 function rowMatchesExtensionFilter(row: FileNamingRow, activeFilter: ExtensionFilter | null) {
@@ -211,38 +297,6 @@ function getSortedOptionsWithFirstCode(options: CodeOption[], firstCode: string)
   });
 }
 
-function CodeSelect({
-  label,
-  value,
-  options,
-  disabled = false,
-  sortOptions = true,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  options: CodeOption[];
-  disabled?: boolean;
-  sortOptions?: boolean;
-  onChange: (value: string) => void;
-}) {
-  const displayOptions = useMemo(() => (sortOptions ? getSortedOptions(options) : options), [options, sortOptions]);
-
-  return (
-    <label className="field">
-      <span>{label}</span>
-      <select value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
-        <option value="">Wybierz</option>
-        {displayOptions.map((option) => (
-          <option key={option.code} value={option.code}>
-            {getOptionLabel(options, option.code)}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
 function TextField({
   label,
   value,
@@ -276,21 +330,35 @@ export function App() {
   const [message, setMessage] = useState("");
   const [messageTone, setMessageTone] = useState<"error" | "success" | "muted">("muted");
   const [loading, setLoading] = useState(false);
+  const [activeStep, setActiveStep] = useState<WizardStepId>("project");
+  const [handledStepIds, setHandledStepIds] = useState<WizardStepId[]>([]);
+  const [sessionRestored, setSessionRestored] = useState(false);
   const [activeRowIdsByProject, setActiveRowIdsByProject] = useState<Record<string, string[]>>({});
   const sessionRef = useRef<AppSession>(buildSession([], "", ""));
 
   const activeProject = projects.find((project) => project.id === activeProjectId) ?? projects[0] ?? null;
-  const selectedRows = useMemo(() => getSelectedRows(projects, activeRowIdsByProject), [activeRowIdsByProject, projects]);
+  const activeProjects = useMemo(() => (activeProject ? [activeProject] : []), [activeProject]);
+  const selectedRows = useMemo(
+    () => getSelectedRows(activeProjects, activeRowIdsByProject),
+    [activeProjects, activeRowIdsByProject],
+  );
   const selectedValidRows = selectedRows.filter((item) => !item.validationMessage);
   const duplicateMessages = useMemo(
-    () => getBatchDuplicateMessages(projects, activeRowIdsByProject),
-    [activeRowIdsByProject, projects],
+    () => getBatchDuplicateMessages(activeProjects, activeRowIdsByProject),
+    [activeProjects, activeRowIdsByProject],
   );
   const sheetNumberDuplicateMessages = useMemo(
-    () => getSheetNumberDuplicateMessages(projects, activeRowIdsByProject),
-    [activeRowIdsByProject, projects],
+    () => getSheetNumberDuplicateMessages(activeProjects, activeRowIdsByProject),
+    [activeProjects, activeRowIdsByProject],
   );
   const selectedCount = selectedRows.length;
+  const wizardSteps = useMemo(() => getWizardSteps(activeProject), [activeProject]);
+  const activeStepIndex = Math.max(
+    0,
+    wizardSteps.findIndex((step) => step.id === activeStep),
+  );
+  const isFirstStep = activeStepIndex === 0;
+  const isLastStep = activeStepIndex === wizardSteps.length - 1;
 
   useEffect(() => {
     sessionRef.current = buildSession(projects, activeProjectId, outputRoot);
@@ -309,15 +377,10 @@ export function App() {
         return;
       }
 
-      const shouldRestore = window.confirm("Znaleziono zapisaną sesję. Przywrócić projekty i foldery robocze?");
-      if (!shouldRestore) {
-        void externalNamingApi.clearSession();
-        return;
-      }
-
       setProjects(session.projects);
       setActiveProjectId(session.activeProjectId || session.projects[0]?.id || "");
       setOutputRoot(session.outputRoot);
+      setSessionRestored(true);
     });
 
     return () => {
@@ -329,6 +392,14 @@ export function App() {
     return externalNamingApi.onSaveSessionBeforeClose(async () => externalNamingApi.saveSession(sessionRef.current));
   }, []);
 
+  useEffect(() => {
+    if (wizardSteps.some((step) => step.id === activeStep)) {
+      return;
+    }
+
+    setActiveStep(activeProject ? "discipline" : "project");
+  }, [activeProject, activeStep, wizardSteps]);
+
   function showMessage(nextMessage: string, tone: "error" | "success" | "muted" = "muted") {
     setMessage(nextMessage);
     setMessageTone(tone);
@@ -338,6 +409,10 @@ export function App() {
     setProjects((current) =>
       current.map((project) => (project.id === projectId ? updater(project) : project)),
     );
+  }
+
+  function markStepHandled(stepId: WizardStepId) {
+    setHandledStepIds((current) => (current.includes(stepId) ? current : [...current, stepId]));
   }
 
   async function importProfile() {
@@ -353,6 +428,9 @@ export function App() {
         if (!existing) {
           const nextProject = createProjectFromProfile(profile);
           setActiveProjectId(nextProject.id);
+          setActiveStep("discipline");
+          markStepHandled("project");
+          setSessionRestored(false);
           showMessage(`Dodano profil projektu ${getProjectTitle(profile)}.`, "success");
           return [...current, nextProject];
         }
@@ -364,6 +442,9 @@ export function App() {
         }));
 
         setActiveProjectId(existing.id);
+        setActiveStep("discipline");
+        markStepHandled("project");
+        setSessionRestored(false);
         showMessage(`Zaktualizowano profil projektu ${getProjectTitle(profile)}.`, "success");
         return current.map((project) =>
           project.id === existing.id
@@ -390,6 +471,7 @@ export function App() {
     }
 
     await refreshProjectFiles(project.id, folderPath);
+    markStepHandled("folder");
   }
 
   async function refreshProjectFiles(projectId: string, folderPath?: string) {
@@ -449,35 +531,6 @@ export function App() {
     }));
   }
 
-  function applyDefaults(project: SessionProject, selectedOnly: boolean) {
-    const selectedIds = new Set(project.selectedFileIds);
-    const orderedActiveRowIds = activeRowIdsByProject[project.id] ?? project.rows.map((row) => row.id);
-    const activeIds = new Set(orderedActiveRowIds);
-    updateProject(project.id, (current) => {
-      const rowsWithDefaults = current.rows.map((row) => {
-        if (!activeIds.has(row.id) || (selectedOnly && !selectedIds.has(row.id))) {
-          return row;
-        }
-
-        return {
-          ...row,
-          phase: current.defaults.phase,
-          discipline: current.defaults.discipline,
-          documentType: current.defaults.documentType,
-          building: current.profile.namingStandardVersion === 4 ? current.defaults.building || "A" : "",
-          level: current.defaults.level,
-          revision: current.defaults.revision,
-          status: current.defaults.status,
-        };
-      });
-
-      return {
-        ...current,
-        rows: rowsWithDefaults,
-      };
-    });
-  }
-
   function updateRow(project: SessionProject, rowId: string, patch: Partial<FileNamingRow>) {
     updateProject(project.id, (current) => ({
       ...current,
@@ -528,6 +581,7 @@ export function App() {
     const folderPath = await externalNamingApi.chooseDirectory("Wybierz folder docelowy");
     if (folderPath) {
       setOutputRoot(folderPath);
+      markStepHandled("export");
     }
   }
 
@@ -562,9 +616,10 @@ export function App() {
 
       targetRoot = selectedFolder;
       setOutputRoot(selectedFolder);
+      markStepHandled("export");
     }
 
-    const exportItems = buildExportItems(projects, activeRowIdsByProject);
+    const exportItems = buildExportItems(activeProjects, activeRowIdsByProject);
     setLoading(true);
 
     try {
@@ -607,26 +662,76 @@ export function App() {
     setActiveProjectId(nextActiveProjectId);
     setOutputRoot("");
     setActiveRowIdsByProject({});
+    setActiveStep("project");
+    setHandledStepIds([]);
+    setSessionRestored(false);
     showMessage("Dane robocze sesji zostały wyczyszczone. Projekty zostały zachowane.", "muted");
   }
 
+  function goToPreviousStep() {
+    const previousStep = wizardSteps[activeStepIndex - 1];
+    if (previousStep) {
+      setActiveStep(previousStep.id);
+    }
+  }
+
+  function goToNextStep() {
+    const nextStep = wizardSteps[activeStepIndex + 1];
+    if (nextStep) {
+      setActiveStep(nextStep.id);
+    }
+  }
+
+  function selectProject(projectId: string) {
+    setActiveProjectId(projectId);
+    markStepHandled("project");
+  }
+
+  function chooseDefaultValue(project: SessionProject, field: keyof ProjectDefaults, value: string) {
+    updateDefaults(project, {
+      [field]: value === MANUAL_CHOICE_VALUE ? "" : value,
+    });
+
+    const fieldStepMap: Partial<Record<keyof ProjectDefaults, WizardStepId>> = {
+      building: "building",
+      discipline: "discipline",
+      phase: "phase",
+      revision: "revision",
+      status: "status",
+    };
+    const stepId = fieldStepMap[field];
+    if (stepId) {
+      markStepHandled(stepId);
+    }
+  }
+
+  function isNextDisabled() {
+    if (activeStep === "project") {
+      return !activeProject;
+    }
+
+    if (activeStep === "folder") {
+      return !activeProject?.workingFolder || activeProject.rows.length === 0 || loading;
+    }
+
+    return false;
+  }
+
   return (
-    <div className="app-shell">
-      <header className="top-bar">
+    <div className="app-shell wizard-app">
+      <header className="top-bar wizard-top-bar">
         <div>
           <h1>Plikonazywacz</h1>
+          {activeProject ? <p>{getProjectTitle(activeProject.profile)}</p> : null}
         </div>
         <div className="top-actions">
-          <button type="button" className="secondary-button" onClick={importProfile} disabled={loading}>
-            Importuj profil JSON
-          </button>
-          <button type="button" className="secondary-button" onClick={chooseOutputRoot}>
-            Folder docelowy
+          <button type="button" className="secondary-button" onClick={() => setActiveStep("project")}>
+            Zmień projekt
           </button>
           <button type="button" className="secondary-button" onClick={saveSessionNow} disabled={projects.length === 0}>
             Zapisz sesję
           </button>
-          <button type="button" className="ghost-button" onClick={clearSessionNow}>
+          <button type="button" className="ghost-button" onClick={clearSessionNow} disabled={projects.length === 0}>
             Wyczyść
           </button>
         </div>
@@ -634,61 +739,476 @@ export function App() {
 
       {message ? <div className={`banner ${messageTone}`}>{message}</div> : null}
 
-      <main className="workspace">
-        <aside className="project-sidebar">
-          <div className="sidebar-header">
-            <span>Projekty</span>
-            <strong>{projects.length}</strong>
-          </div>
-          {projects.length === 0 ? (
-            <div className="empty-box">Zaimportuj profil projektu JSON, żeby rozpocząć.</div>
-          ) : (
-            <div className="project-list">
-              {projects.map((project) => (
-                <button
-                  key={project.id}
-                  type="button"
-                  className={`project-tab ${project.id === activeProject?.id ? "active" : ""}`}
-                  onClick={() => setActiveProjectId(project.id)}
-                >
-                  <strong>{project.profile.projectNumber}</strong>
-                  <span>{project.profile.projectName}</span>
-                  <small>v{project.profile.namingStandardVersion}</small>
-                </button>
-              ))}
-            </div>
-          )}
-        </aside>
+      <main className="wizard-layout">
+        <WizardProgress
+          steps={wizardSteps}
+          activeStepIndex={activeStepIndex}
+          handledStepIds={new Set(handledStepIds)}
+          outputRoot={outputRoot}
+          project={activeProject}
+          sessionRestored={sessionRestored}
+          onStepSelect={(stepId) => setActiveStep(stepId)}
+        />
 
-        <section className="main-panel">
-          {!activeProject ? (
-            <div className="empty-state">
-              <h2>Brak projektu</h2>
-              <p>Zaimportuj profil JSON otrzymany od Ekoinbud.</p>
-            </div>
-          ) : (
-            <ProjectWorkspace
-              duplicateMessages={duplicateMessages}
-              loading={loading}
-              outputRoot={outputRoot}
-              project={activeProject}
-              sheetNumberDuplicateMessages={sheetNumberDuplicateMessages}
-              selectedValidCount={selectedValidRows.length}
-              totalSelectedCount={selectedCount}
-              onApplyDefaults={applyDefaults}
-              onChooseWorkingFolder={chooseWorkingFolder}
-              onExport={exportSelectedFiles}
-              onRefresh={refreshProjectFiles}
-              onRowChange={updateRow}
-              onActiveRowsChange={setProjectActiveRows}
-              onDrawingNumberChange={updateDrawingNumber}
-              onRenumberRows={renumberProjectRows}
-              onSelectionChange={setProjectSelection}
-              onDefaultsChange={updateDefaults}
-            />
-          )}
+        <section className="wizard-screen">
+          <WizardStepContent
+            activeStep={activeStep}
+            duplicateMessages={duplicateMessages}
+            loading={loading}
+            outputRoot={outputRoot}
+            projects={projects}
+            project={activeProject}
+            selectedValidCount={selectedValidRows.length}
+            sheetNumberDuplicateMessages={sheetNumberDuplicateMessages}
+            totalSelectedCount={selectedCount}
+            onActiveRowsChange={setProjectActiveRows}
+            onChooseDefaultValue={chooseDefaultValue}
+            onChooseOutputRoot={chooseOutputRoot}
+            onChooseWorkingFolder={chooseWorkingFolder}
+            onDrawingNumberChange={updateDrawingNumber}
+            onExport={exportSelectedFiles}
+            onImportProfile={importProfile}
+            onRefresh={refreshProjectFiles}
+            onRenumberRows={renumberProjectRows}
+            onRowChange={updateRow}
+            onSelectProject={selectProject}
+            onSelectionChange={setProjectSelection}
+          />
         </section>
+
+        <div className="wizard-footer">
+          <button type="button" className="secondary-button" onClick={goToPreviousStep} disabled={isFirstStep}>
+            Wstecz
+          </button>
+          <button
+            type="button"
+            className="primary-button"
+            onClick={goToNextStep}
+            disabled={isLastStep || isNextDisabled()}
+          >
+            Dalej
+          </button>
+        </div>
       </main>
+    </div>
+  );
+}
+
+function WizardProgress({
+  steps,
+  activeStepIndex,
+  handledStepIds,
+  outputRoot,
+  project,
+  sessionRestored,
+  onStepSelect,
+}: {
+  steps: WizardStep[];
+  activeStepIndex: number;
+  handledStepIds: Set<WizardStepId>;
+  outputRoot: string;
+  project: SessionProject | null;
+  sessionRestored: boolean;
+  onStepSelect: (stepId: WizardStepId) => void;
+}) {
+  return (
+    <nav className="wizard-progress" aria-label="Postęp kreatora">
+      {steps.map((step, index) => {
+        const status = getStepStatus({
+          activeStepIndex,
+          handledStepIds,
+          index,
+          outputRoot,
+          project,
+          sessionRestored,
+          stepId: step.id,
+        });
+
+        return (
+          <button
+            key={step.id}
+            type="button"
+            className={`wizard-progress-step ${status === "pending" ? "" : status}`}
+            onClick={() => onStepSelect(step.id)}
+            aria-current={index === activeStepIndex ? "step" : undefined}
+          >
+            <span>{index + 1}</span>
+            <strong>{step.label}</strong>
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
+
+function WizardStepContent({
+  activeStep,
+  duplicateMessages,
+  loading,
+  outputRoot,
+  projects,
+  project,
+  selectedValidCount,
+  sheetNumberDuplicateMessages,
+  totalSelectedCount,
+  onActiveRowsChange,
+  onChooseDefaultValue,
+  onChooseOutputRoot,
+  onChooseWorkingFolder,
+  onDrawingNumberChange,
+  onExport,
+  onImportProfile,
+  onRefresh,
+  onRenumberRows,
+  onRowChange,
+  onSelectProject,
+  onSelectionChange,
+}: {
+  activeStep: WizardStepId;
+  duplicateMessages: string[];
+  loading: boolean;
+  outputRoot: string;
+  projects: SessionProject[];
+  project: SessionProject | null;
+  selectedValidCount: number;
+  sheetNumberDuplicateMessages: string[];
+  totalSelectedCount: number;
+  onActiveRowsChange: (projectId: string, rowIds: string[]) => void;
+  onChooseDefaultValue: (project: SessionProject, field: keyof ProjectDefaults, value: string) => void;
+  onChooseOutputRoot: () => void;
+  onChooseWorkingFolder: (project: SessionProject) => void;
+  onDrawingNumberChange: (project: SessionProject, rowId: string, drawingNumber: string) => void;
+  onExport: () => void;
+  onImportProfile: () => void;
+  onRefresh: (projectId: string) => void;
+  onRenumberRows: (project: SessionProject, rowNumbers: Record<string, string>) => void;
+  onRowChange: (project: SessionProject, rowId: string, patch: Partial<FileNamingRow>) => void;
+  onSelectProject: (projectId: string) => void;
+  onSelectionChange: (project: SessionProject, selectedFileIds: string[]) => void;
+}) {
+  if (activeStep === "project") {
+    return (
+      <ProjectSelectionStep
+        loading={loading}
+        projects={projects}
+        selectedProjectId={project?.id ?? ""}
+        onImportProfile={onImportProfile}
+        onSelectProject={onSelectProject}
+      />
+    );
+  }
+
+  if (!project) {
+    return (
+      <div className="empty-state">
+        <h2>Brak projektu</h2>
+        <p>Wróć do pierwszego kroku i wybierz projekt.</p>
+      </div>
+    );
+  }
+
+  if (activeStep === "discipline") {
+    return (
+      <OptionWizardStep
+        title="Wybierz branżę"
+        description="Branża ustawi prefiks numerów rysunków i wartość wspólną dla nowych plików."
+        field="discipline"
+        options={getSortedOptionsWithFirstCode(project.profile.allowedValues.disciplines, "XX")}
+        project={project}
+        onChoose={onChooseDefaultValue}
+      />
+    );
+  }
+
+  if (activeStep === "phase") {
+    return (
+      <OptionWizardStep
+        title="Wybierz fazę"
+        description="Faza jest wspólna dla nazw tworzonych w tej paczce, chyba że wybierzesz uzupełnienie ręczne."
+        field="phase"
+        options={getOrderedPhaseOptions(project.profile.allowedValues.phases)}
+        project={project}
+        onChoose={onChooseDefaultValue}
+      />
+    );
+  }
+
+  if (activeStep === "building") {
+    return (
+      <OptionWizardStep
+        title="Wybierz budynek"
+        description="Ten krok występuje tylko dla standardu v4. Wybierz jeden budynek albo zostaw do korekty w tabeli."
+        field="building"
+        options={getSortedOptions(project.profile.allowedValues.buildings)}
+        project={project}
+        onChoose={onChooseDefaultValue}
+      />
+    );
+  }
+
+  if (activeStep === "revision") {
+    return <RevisionWizardStep project={project} onChoose={onChooseDefaultValue} />;
+  }
+
+  if (activeStep === "status") {
+    return (
+      <OptionWizardStep
+        title="Wybierz status"
+        description="Status trafi do nowych plików jako wartość wspólna, jeśli nie wybierzesz uzupełnienia ręcznego."
+        field="status"
+        options={getSortedOptions(project.profile.allowedValues.statuses)}
+        project={project}
+        onChoose={onChooseDefaultValue}
+      />
+    );
+  }
+
+  if (activeStep === "folder") {
+    return (
+      <FolderWizardStep
+        loading={loading}
+        project={project}
+        onChooseWorkingFolder={onChooseWorkingFolder}
+        onRefresh={onRefresh}
+      />
+    );
+  }
+
+  if (activeStep === "export") {
+    return (
+      <ExportWizardStep
+        outputRoot={outputRoot}
+        project={project}
+        onChooseOutputRoot={onChooseOutputRoot}
+      />
+    );
+  }
+
+  return (
+    <ProjectWorkspace
+      duplicateMessages={duplicateMessages}
+      loading={loading}
+      outputRoot={outputRoot}
+      project={project}
+      sheetNumberDuplicateMessages={sheetNumberDuplicateMessages}
+      selectedValidCount={selectedValidCount}
+      totalSelectedCount={totalSelectedCount}
+      onActiveRowsChange={onActiveRowsChange}
+      onDrawingNumberChange={onDrawingNumberChange}
+      onExport={onExport}
+      onRenumberRows={onRenumberRows}
+      onRowChange={onRowChange}
+      onSelectionChange={onSelectionChange}
+    />
+  );
+}
+
+function ProjectSelectionStep({
+  loading,
+  projects,
+  selectedProjectId,
+  onImportProfile,
+  onSelectProject,
+}: {
+  loading: boolean;
+  projects: SessionProject[];
+  selectedProjectId: string;
+  onImportProfile: () => void;
+  onSelectProject: (projectId: string) => void;
+}) {
+  return (
+    <div className="wizard-step-card">
+      <div className="wizard-step-heading">
+        <p className="eyebrow">Krok 1</p>
+        <h2>Wybierz projekt</h2>
+        <p>Wybierz projekt z listy albo dodaj profil JSON otrzymany od Ekoinbud.</p>
+      </div>
+
+      <div className="project-choice-grid">
+        {projects.map((project) => (
+          <button
+            key={project.id}
+            type="button"
+            className={`project-choice-card ${project.id === selectedProjectId ? "active" : ""}`}
+            onClick={() => onSelectProject(project.id)}
+          >
+            <strong>{project.profile.projectNumber}</strong>
+            <span>{project.profile.projectName}</span>
+            <small>Standard v{project.profile.namingStandardVersion}</small>
+          </button>
+        ))}
+
+        <button type="button" className="project-choice-card import-card" onClick={onImportProfile} disabled={loading}>
+          <strong>Dodaj projekt</strong>
+          <span>Importuj profil JSON</span>
+          <small>{loading ? "Importowanie..." : "Plik profilu projektu"}</small>
+        </button>
+      </div>
+
+      {projects.length === 0 ? (
+        <div className="empty-box">Nie ma jeszcze żadnego profilu projektu. Dodaj profil JSON, żeby rozpocząć.</div>
+      ) : null}
+    </div>
+  );
+}
+
+function OptionWizardStep({
+  title,
+  description,
+  field,
+  options,
+  project,
+  onChoose,
+}: {
+  title: string;
+  description: string;
+  field: keyof ProjectDefaults;
+  options: CodeOption[];
+  project: SessionProject;
+  onChoose: (project: SessionProject, field: keyof ProjectDefaults, value: string) => void;
+}) {
+  const selectedValue = project.defaults[field];
+
+  return (
+    <div className="wizard-step-card">
+      <div className="wizard-step-heading">
+        <p className="eyebrow">Projekt {project.profile.projectNumber}</p>
+        <h2>{title}</h2>
+        <p>{description}</p>
+      </div>
+
+      <div className="choice-grid">
+        {options.map((option) => (
+          <button
+            key={option.code}
+            type="button"
+            className={`choice-card ${selectedValue === option.code ? "active" : ""}`}
+            onClick={() => onChoose(project, field, option.code)}
+          >
+            <strong>{option.code}</strong>
+            <span>{getOptionLabel(options, option.code)}</span>
+          </button>
+        ))}
+        <button
+          type="button"
+          className={`choice-card manual-choice ${!selectedValue ? "active" : ""}`}
+          onClick={() => onChoose(project, field, MANUAL_CHOICE_VALUE)}
+        >
+          <strong>Wybiorę ręcznie</strong>
+          <span>Nie ustawiaj wartości wspólnej dla plików.</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function RevisionWizardStep({
+  project,
+  onChoose,
+}: {
+  project: SessionProject;
+  onChoose: (project: SessionProject, field: keyof ProjectDefaults, value: string) => void;
+}) {
+  return (
+    <div className="wizard-step-card">
+      <div className="wizard-step-heading">
+        <p className="eyebrow">Projekt {project.profile.projectNumber}</p>
+        <h2>Wybierz rewizję</h2>
+        <p>Wpisz wspólną rewizję dla nowych plików albo zostaw ją do uzupełnienia ręcznego.</p>
+      </div>
+
+      <div className="revision-step-grid">
+        <TextField
+          label="Rewizja"
+          value={project.defaults.revision}
+          placeholder="R00"
+          onChange={(revision) => onChoose(project, "revision", revision)}
+          onBlur={() => onChoose(project, "revision", normalizeRevision(project.defaults.revision))}
+        />
+        <button
+          type="button"
+          className={`choice-card manual-choice ${!project.defaults.revision ? "active" : ""}`}
+          onClick={() => onChoose(project, "revision", MANUAL_CHOICE_VALUE)}
+        >
+          <strong>Wybiorę ręcznie</strong>
+          <span>Rewizja zostanie uzupełniona w tabeli korekt.</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function FolderWizardStep({
+  loading,
+  project,
+  onChooseWorkingFolder,
+  onRefresh,
+}: {
+  loading: boolean;
+  project: SessionProject;
+  onChooseWorkingFolder: (project: SessionProject) => void;
+  onRefresh: (projectId: string) => void;
+}) {
+  return (
+    <div className="wizard-step-card">
+      <div className="wizard-step-heading">
+        <p className="eyebrow">Projekt {project.profile.projectNumber}</p>
+        <h2>Wybierz folder roboczy</h2>
+        <p>Plikonazywacz wczyta pliki z wybranego folderu i przygotuje je do korekty nazw.</p>
+      </div>
+
+      <div className="folder-step-panel">
+        <div className="folder-path">{project.workingFolder || "Nie wybrano folderu roboczego"}</div>
+        <button type="button" className="primary-button" onClick={() => onChooseWorkingFolder(project)} disabled={loading}>
+          Wybierz folder
+        </button>
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={() => onRefresh(project.id)}
+          disabled={!project.workingFolder || loading}
+        >
+          Odśwież
+        </button>
+      </div>
+
+      <div className="wizard-summary-grid">
+        <span>{project.rows.length} plików</span>
+        <span>{project.skippedOversized} za dużych</span>
+        <span>{project.skippedUnreadable} niedostępnych</span>
+      </div>
+    </div>
+  );
+}
+
+function ExportWizardStep({
+  outputRoot,
+  project,
+  onChooseOutputRoot,
+}: {
+  outputRoot: string;
+  project: SessionProject;
+  onChooseOutputRoot: () => void;
+}) {
+  return (
+    <div className="wizard-step-card">
+      <div className="wizard-step-heading">
+        <p className="eyebrow">Projekt {project.profile.projectNumber}</p>
+        <h2>Folder docelowy</h2>
+        <p>Wskaż miejsce, do którego Plikonazywacz zapisze przygotowane pliki w ostatnim kroku.</p>
+      </div>
+
+      <div className="folder-step-panel">
+        <div className="folder-path">{outputRoot || "Nie wybrano folderu docelowego"}</div>
+        <button type="button" className="secondary-button" onClick={onChooseOutputRoot}>
+          Folder docelowy
+        </button>
+      </div>
+
+      <div className="wizard-summary-grid">
+        <span>{project.rows.length} plików w projekcie</span>
+        <span>{outputRoot ? "Folder docelowy wybrany" : "Folder można wskazać później"}</span>
+      </div>
     </div>
   );
 }
@@ -701,11 +1221,7 @@ function ProjectWorkspace({
   sheetNumberDuplicateMessages,
   selectedValidCount,
   totalSelectedCount,
-  onApplyDefaults,
-  onChooseWorkingFolder,
-  onDefaultsChange,
   onExport,
-  onRefresh,
   onActiveRowsChange,
   onDrawingNumberChange,
   onRenumberRows,
@@ -719,11 +1235,7 @@ function ProjectWorkspace({
   sheetNumberDuplicateMessages: string[];
   selectedValidCount: number;
   totalSelectedCount: number;
-  onApplyDefaults: (project: SessionProject, selectedOnly: boolean) => void;
-  onChooseWorkingFolder: (project: SessionProject) => void;
-  onDefaultsChange: (project: SessionProject, patch: Partial<ProjectDefaults>) => void;
   onExport: () => void;
-  onRefresh: (projectId: string) => void;
   onActiveRowsChange: (projectId: string, rowIds: string[]) => void;
   onDrawingNumberChange: (project: SessionProject, rowId: string, drawingNumber: string) => void;
   onRenumberRows: (project: SessionProject, rowNumbers: Record<string, string>) => void;
@@ -872,101 +1384,9 @@ function ProjectWorkspace({
         </div>
       </div>
 
-      <section className="section-grid">
-        <div className="panel">
-          <div className="panel-title">
-            <span>1. Folder roboczy</span>
-          </div>
-          <div className="folder-row">
-            <div className="folder-path">{project.workingFolder || "Nie wybrano folderu roboczego"}</div>
-            <button type="button" className="secondary-button" onClick={() => onChooseWorkingFolder(project)}>
-              Wybierz folder
-            </button>
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={() => onRefresh(project.id)}
-              disabled={!project.workingFolder || loading}
-            >
-              Odśwież
-            </button>
-          </div>
-          {project.skippedOversized || project.skippedUnreadable ? (
-            <p className="hint">
-              Pominięto {project.skippedOversized} plików większych niż 200 MB i {project.skippedUnreadable} pozycji
-              niedostępnych.
-            </p>
-          ) : null}
-        </div>
-
-        <div className="panel">
-          <div className="panel-title">
-            <span>2. Dane wspólne</span>
-          </div>
-          <div className="fields-grid">
-            <CodeSelect
-              label="Faza"
-              value={project.defaults.phase}
-              options={orderedPhases}
-              sortOptions={false}
-              onChange={(phase) => onDefaultsChange(project, { phase })}
-            />
-            <CodeSelect
-              label="Branża"
-              value={project.defaults.discipline}
-              options={sortedDisciplines}
-              sortOptions={false}
-              onChange={(discipline) => onDefaultsChange(project, { discipline })}
-            />
-            <CodeSelect
-              label="Typ dokumentu"
-              value={project.defaults.documentType}
-              options={profile.allowedValues.documentTypes}
-              onChange={(documentType) => onDefaultsChange(project, { documentType })}
-            />
-            {profile.namingStandardVersion === 4 ? (
-              <CodeSelect
-                label="Budynek"
-                value={project.defaults.building}
-                options={profile.allowedValues.buildings}
-                onChange={(building) => onDefaultsChange(project, { building })}
-              />
-            ) : null}
-            <CodeSelect
-              label="Poziom"
-              value={project.defaults.level}
-              options={sortedLevels}
-              sortOptions={false}
-              onChange={(level) => onDefaultsChange(project, { level })}
-            />
-            <TextField
-              label="Rewizja"
-              value={project.defaults.revision}
-              placeholder="R00"
-              onChange={(revision) => onDefaultsChange(project, { revision })}
-              onBlur={() => onDefaultsChange(project, { revision: normalizeRevision(project.defaults.revision) })}
-            />
-            <CodeSelect
-              label="Status"
-              value={project.defaults.status}
-              options={profile.allowedValues.statuses}
-              onChange={(status) => onDefaultsChange(project, { status })}
-            />
-          </div>
-          <div className="panel-actions">
-            <button type="button" className="secondary-button" onClick={() => onApplyDefaults(project, true)}>
-              Zastosuj do zaznaczonych
-            </button>
-            <button type="button" className="ghost-button" onClick={() => onApplyDefaults(project, false)}>
-              Zastosuj do wszystkich
-            </button>
-          </div>
-        </div>
-      </section>
-
       <section className="panel files-panel">
         <div className="panel-title">
-          <span>3. Pliki do eksportu</span>
+          <span>Przygotowanie plików</span>
           <div className="panel-actions">
             <button type="button" className="ghost-button" onClick={() => selectVisibleRows(true)}>
               Zaznacz wszystkie
@@ -1043,6 +1463,8 @@ function ProjectWorkspace({
                     </button>
                   </th>
                   <th>Folder</th>
+                  <th>Faza</th>
+                  <th>Branża</th>
                   <th>Typ</th>
                   {profile.namingStandardVersion === 4 ? <th>Budynek</th> : null}
                   <th>Poziom</th>
@@ -1125,6 +1547,43 @@ function ProjectWorkspace({
                       </td>
                       <td>
                         <span className={`bucket-pill ${row.bucket.toLowerCase()}`}>{row.bucket === "PDF" ? "3. PDF" : "2. EDT"}</span>
+                      </td>
+                      <td>
+                        <select
+                          value={row.phase}
+                          onClick={(event) => event.stopPropagation()}
+                          onChange={(event) => onRowChange(project, row.id, { phase: event.target.value })}
+                        >
+                          <option value="">Wybierz</option>
+                          {orderedPhases.map((option) => (
+                            <option key={option.code} value={option.code}>
+                              {getOptionLabel(profile.allowedValues.phases, option.code)}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <select
+                          value={row.discipline}
+                          onClick={(event) => event.stopPropagation()}
+                          onChange={(event) => {
+                            const discipline = event.target.value;
+                            const disciplinePrefix = discipline.trim().toUpperCase()[0] ?? "";
+                            onRowChange(project, row.id, {
+                              discipline,
+                              drawingNumber: disciplinePrefix
+                                ? replaceDrawingLetter(row.drawingNumber, disciplinePrefix)
+                                : row.drawingNumber,
+                            });
+                          }}
+                        >
+                          <option value="">Wybierz</option>
+                          {sortedDisciplines.map((option) => (
+                            <option key={option.code} value={option.code}>
+                              {getOptionLabel(profile.allowedValues.disciplines, option.code)}
+                            </option>
+                          ))}
+                        </select>
                       </td>
                       <td>
                         <select

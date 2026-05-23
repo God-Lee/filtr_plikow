@@ -74,7 +74,9 @@ export function mergeDefaults(profile: ProjectProfile, remembered?: Partial<Proj
     ...EMPTY_DEFAULTS,
     ...profile.defaults,
     ...remembered,
+    documentType: "",
     building: profile.namingStandardVersion === 4 ? remembered?.building || profile.defaults.building || "A" : "",
+    level: "",
   };
 }
 
@@ -178,9 +180,9 @@ export function buildRowsFromFiles(
       bucket: getFileBucket(file.fileName),
       phase: defaults.phase,
       discipline: defaults.discipline,
-      documentType: defaults.documentType,
+      documentType: "",
       building: profile.namingStandardVersion === 4 ? defaults.building || "A" : "",
-      level: defaults.level,
+      level: "",
       drawingNumber,
       revision: inferredRevision || defaults.revision,
       status: defaults.status,
