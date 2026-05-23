@@ -21,7 +21,7 @@ const StandardView = lazy(async () => {
   return { default: module.StandardView };
 });
 
-function EkoinbudLogo() {
+export function EkoinbudLogo() {
   return (
     <svg
       className="hero-logo-mark"
@@ -141,10 +141,13 @@ function AppReady() {
                 {activeView === "filter" ? (
                   <FilterHeroMenu
                     canExportReport={Boolean(workspace.scanResult && (workspace.scanResult.invalidCount ?? 0) > 0 && !workspace.exportingInvalidReport)}
+                    canExportProjectProfile={Boolean(workspace.scanResult && !workspace.exportingProjectProfile)}
                     exportLabel={workspace.exportingInvalidReport ? "Eksportowanie raportu..." : "Raport plików"}
+                    exportProjectProfileLabel={workspace.exportingProjectProfile ? "Eksportowanie profilu..." : "Profil dla Plikonazywacza"}
                     compactMode={workspace.compactMode}
                     onChooseRoot={() => void workspace.handleChooseRoot()}
                     onExportReport={() => void workspace.handleExportInvalidFilesReport()}
+                    onExportProjectProfile={() => void workspace.handleExportProjectProfile()}
                     onToggleCompactMode={() => void workspace.handleCompactModeToggle(!workspace.compactMode)}
                   />
                 ) : activeView === "decoding" ? (

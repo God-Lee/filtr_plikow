@@ -4,10 +4,14 @@
   "description": "Znajdek",
   "scripts": {
     "dev": "pnpm --filter @workspace/znajdek-desktop run dev",
+    "dev:external": "pnpm --filter @workspace/external-naming-desktop run dev",
     "test": "pnpm --filter @workspace/znajdek-desktop run test",
     "typecheck": "pnpm --filter @workspace/znajdek-desktop run typecheck",
+    "typecheck:external": "pnpm --filter @workspace/external-naming-desktop run typecheck",
     "build": "pnpm --filter @workspace/znajdek-desktop run build",
-    "dist": "pnpm --filter @workspace/znajdek-desktop run dist"
+    "build:external": "pnpm --filter @workspace/external-naming-desktop run build",
+    "dist": "pnpm --filter @workspace/znajdek-desktop run dist",
+    "dist:external": "pnpm --filter @workspace/external-naming-desktop run dist"
   },
   "private": true
 }

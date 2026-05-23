@@ -14,10 +14,13 @@ type HeroMenuProps = {
 
 type FilterHeroMenuProps = {
   canExportReport: boolean;
+  canExportProjectProfile: boolean;
   compactMode: boolean;
   exportLabel: string;
+  exportProjectProfileLabel: string;
   onChooseRoot: () => void;
   onExportReport: () => void;
+  onExportProjectProfile: () => void;
   onToggleCompactMode: () => void;
 };
 
@@ -86,10 +89,13 @@ function HeroMenu({ expandedAriaLabel, collapsedAriaLabel, items }: HeroMenuProp
 
 export function FilterHeroMenu({
   canExportReport,
+  canExportProjectProfile,
   compactMode,
   exportLabel,
+  exportProjectProfileLabel,
   onChooseRoot,
   onExportReport,
+  onExportProjectProfile,
   onToggleCompactMode,
 }: FilterHeroMenuProps) {
   return (
@@ -98,6 +104,11 @@ export function FilterHeroMenu({
       collapsedAriaLabel="Rozwiń menu filtra"
       items={[
         { label: "Wybierz folder źródłowy", onSelect: onChooseRoot },
+        {
+          label: exportProjectProfileLabel,
+          onSelect: onExportProjectProfile,
+          disabled: !canExportProjectProfile,
+        },
         { label: exportLabel, onSelect: onExportReport, disabled: !canExportReport },
         {
           label: compactMode ? "Wyłącz tryb kompaktowy" : "Włącz tryb kompaktowy",
