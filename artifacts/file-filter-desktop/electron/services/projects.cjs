@@ -21,6 +21,8 @@ const DISCIPLINE_FOLDERS = [
 const IGNORED_EXTENSIONS = new Set([".bak", ".dwl", ".dwl2", ".log", ".pat", ".pcp"]);
 const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png"]);
 const PROJECT_DESIGN_FOLDER = "4. Projektowanie";
+const STATUS_CONFLICT_REASON =
+  "W folderze znajdują się dwa te same pliki o różnym statusie, np. S0 i S1";
 
 async function listProjects(projectsRoot) {
   await assertProjectsRootAvailable(projectsRoot);
@@ -109,6 +111,54 @@ function getFileCreatedAt(stats) {
   return stats.birthtimeMs > 0 ? stats.birthtime : stats.ctime;
 }
 
+function getStatusConflictKey(file) {
+  const segments = file.parsedSegments;
+  if (!segments?.status) {
+    return null;
+  }
+
+  return [
+    file.folderPath,
+    segments.projectNumber,
+    segments.phase,
+    segments.disciplineCode,
+    segments.documentType,
+    segments.level,
+    segments.drawingNumber,
+    segments.revision,
+    file.extension,
+  ].join("|");
+}
+
+function markStatusConflicts(files) {
+  const groups = new Map();
+
+  for (const file of files) {
+    const conflictKey = getStatusConflictKey(file);
+    if (!conflictKey) {
+      continue;
+    }
+
+    if (!groups.has(conflictKey)) {
+      groups.set(conflictKey, []);
+    }
+
+    groups.get(conflictKey).push(file);
+  }
+
+  for (const group of groups.values()) {
+    const statuses = new Set(group.map((file) => file.parsedSegments.status));
+    if (statuses.size < 2) {
+      continue;
+    }
+
+    for (const file of group) {
+      file.isValid = false;
+      file.invalidReason = STATUS_CONFLICT_REASON;
+    }
+  }
+}
+
 async function scanProject(projectsRoot, projectName) {
   const projectPath = await getValidatedProjectPath(projectsRoot, projectName);
   const projectNumber = getProjectNumber(projectName);
@@ -182,6 +232,7 @@ async function scanProject(projectsRoot, projectName) {
     }
   }
 
+  markStatusConflicts(results);
   results.sort((left, right) => left.fileName.localeCompare(right.fileName, "pl"));
 
   return {
@@ -198,5 +249,6 @@ async function scanProject(projectsRoot, projectName) {
 
 module.exports = {
   listProjects,
+  markStatusConflicts,
   scanProject,
 };
