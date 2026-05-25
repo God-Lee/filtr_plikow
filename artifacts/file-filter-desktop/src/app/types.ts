@@ -16,6 +16,9 @@ export type NamingStandardRuntimeValues = {
   statuses: Record<string, string>;
 };
 
+export type NamingStandardVersionKey = "v3" | "v4";
+export type ProjectNamingStandardVersion = 3 | 4;
+
 export type NamingStandardsData = {
   phases: NamingStandardEditableSection;
   disciplines: NamingStandardEditableSection;
@@ -29,10 +32,35 @@ export type NamingStandardConfig = {
   path: string;
   backupsPath: string;
   lastReportPath: string;
-  source: "bundled" | "userData";
+  source: "bundled" | "userData" | "sharePoint";
+  versionKey: NamingStandardVersionKey;
+  versionLabel: string;
+  activeRuntimeVersion: NamingStandardVersionKey;
+  adminPasswordConfigured: boolean;
+  sharedPath: string;
+  syncMessage: string;
   values: NamingStandardsData;
   activeValues: NamingStandardRuntimeValues;
   allValues: NamingStandardRuntimeValues;
+};
+
+export type NamingStandardVersionSummary = {
+  key: NamingStandardVersionKey;
+  label: string;
+};
+
+export type NamingStandardVersionsResult = {
+  activeRuntimeVersion: NamingStandardVersionKey;
+  versions: NamingStandardVersionSummary[];
+};
+
+export type NamingStandardPasswordResult = {
+  configured: boolean;
+};
+
+export type NamingStandardWorkbookExportResult = {
+  saved: boolean;
+  workbookPath: string | null;
 };
 
 export type NoticeTone = "error" | "muted" | "success";
@@ -94,6 +122,7 @@ export type ParsedSegments = {
   phase: string | null;
   disciplineCode: string | null;
   documentType: string | null;
+  buildingCode?: string | null;
   level: string | null;
   drawingNumber: string | null;
   revision: string | null;
@@ -149,6 +178,7 @@ export type DecodingDictionary = {
 export type ScanResult = {
   projectName: string;
   projectPath: string;
+  namingStandardVersion: ProjectNamingStandardVersion;
   scannedAt: string;
   totalFiles: number;
   validCount: number;
@@ -173,6 +203,7 @@ export type SortKey =
   | "phase"
   | "disciplineCode"
   | "documentType"
+  | "buildingCode"
   | "level"
   | "drawingNumber"
   | "revision"
@@ -236,6 +267,7 @@ export type ParsedStandardName = {
   phase: string;
   disciplineCode: string;
   documentType: string;
+  buildingCode?: string;
   level: string;
   drawingNumber: string;
   revision: string;
@@ -299,10 +331,37 @@ export type ExportInvalidFilesReportResult = {
   reportPath: string | null;
 };
 
+export type ProjectProfileExportResult = {
+  saved: boolean;
+  profilePath: string | null;
+};
+
+export type ProjectProfileExportOptions = {
+  buildingMode?: "single" | "multi";
+  buildingCount?: number;
+};
+
 export interface FileFilterApi {
   getSettings: () => Promise<AppSettings>;
-  getNamingStandard: () => Promise<NamingStandardConfig>;
-  saveNamingStandard: (values: NamingStandardsData) => Promise<NamingStandardConfig>;
+  getNamingStandard: (versionKey?: NamingStandardVersionKey) => Promise<NamingStandardConfig>;
+  listNamingStandardVersions: () => Promise<NamingStandardVersionsResult>;
+  saveNamingStandard: (
+    values: NamingStandardsData,
+    versionKey?: NamingStandardVersionKey,
+  ) => Promise<NamingStandardConfig>;
+  publishNamingStandard: (
+    values: NamingStandardsData,
+    versionKey: NamingStandardVersionKey,
+  ) => Promise<NamingStandardConfig>;
+  setNamingStandardAdminPassword: (password: string) => Promise<NamingStandardPasswordResult>;
+  verifyNamingStandardAdminPassword: (password: string) => Promise<NamingStandardPasswordResult>;
+  changeNamingStandardAdminPassword: (
+    currentPassword: string,
+    nextPassword: string,
+  ) => Promise<NamingStandardPasswordResult>;
+  exportNamingStandardWorkbook: (
+    versionKey: NamingStandardVersionKey,
+  ) => Promise<NamingStandardWorkbookExportResult>;
   chooseProjectsRoot: () => Promise<AppSettings>;
   updateFavoriteProjects: (favoriteProjects: string[]) => Promise<AppSettings>;
   updateCompactMode: (compactMode: boolean) => Promise<AppSettings>;
@@ -312,6 +371,10 @@ export interface FileFilterApi {
   exportInvalidFilesReport: (
     files: InvalidReportFile[],
   ) => Promise<ExportInvalidFilesReportResult>;
+  exportProjectProfile: (
+    projectName: string,
+    options?: ProjectProfileExportOptions,
+  ) => Promise<ProjectProfileExportResult>;
   getDecodingDictionary: () => Promise<DecodingDictionary>;
   chooseDirectory: (title: string) => Promise<string | null>;
   listNamingFiles: (folderPath: string) => Promise<NamingFilesResult>;

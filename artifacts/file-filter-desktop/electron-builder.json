@@ -10,6 +10,7 @@
     "electron/**/*",
     "!electron/**/*.test.cjs",
     "build/icon.ico",
+    "scripts/**/*",
     "shared/**/*",
     "package.json"
   ],

@@ -14,11 +14,12 @@ type HeroMenuProps = {
 
 type FilterHeroMenuProps = {
   canExportReport: boolean;
-  compactMode: boolean;
+  canExportProjectProfile: boolean;
   exportLabel: string;
+  exportProjectProfileLabel: string;
   onChooseRoot: () => void;
   onExportReport: () => void;
-  onToggleCompactMode: () => void;
+  onExportProjectProfile: () => void;
 };
 
 type DecodingHeroMenuProps = {
@@ -30,6 +31,7 @@ type DecodingHeroMenuProps = {
 
 type StandardHeroMenuProps = {
   isAdminMode: boolean;
+  onChangeAdminPassword: () => void;
   onToggleAdminMode: () => void;
 };
 
@@ -86,11 +88,12 @@ function HeroMenu({ expandedAriaLabel, collapsedAriaLabel, items }: HeroMenuProp
 
 export function FilterHeroMenu({
   canExportReport,
-  compactMode,
+  canExportProjectProfile,
   exportLabel,
+  exportProjectProfileLabel,
   onChooseRoot,
   onExportReport,
-  onToggleCompactMode,
+  onExportProjectProfile,
 }: FilterHeroMenuProps) {
   return (
     <HeroMenu
@@ -100,8 +103,9 @@ export function FilterHeroMenu({
         { label: "Wybierz folder źródłowy", onSelect: onChooseRoot },
         { label: exportLabel, onSelect: onExportReport, disabled: !canExportReport },
         {
-          label: compactMode ? "Wyłącz tryb kompaktowy" : "Włącz tryb kompaktowy",
-          onSelect: onToggleCompactMode,
+          label: exportProjectProfileLabel,
+          onSelect: onExportProjectProfile,
+          disabled: !canExportProjectProfile,
         },
       ]}
     />
@@ -127,7 +131,11 @@ export function DecodingHeroMenu({
   );
 }
 
-export function StandardHeroMenu({ isAdminMode, onToggleAdminMode }: StandardHeroMenuProps) {
+export function StandardHeroMenu({
+  isAdminMode,
+  onChangeAdminPassword,
+  onToggleAdminMode,
+}: StandardHeroMenuProps) {
   return (
     <HeroMenu
       expandedAriaLabel="Zwiń menu standardu"
@@ -136,6 +144,11 @@ export function StandardHeroMenu({ isAdminMode, onToggleAdminMode }: StandardHer
         {
           label: isAdminMode ? "Wyłącz tryb administratora" : "Włącz tryb administratora",
           onSelect: onToggleAdminMode,
+        },
+        {
+          label: "Zmień hasło administratora",
+          onSelect: onChangeAdminPassword,
+          disabled: !isAdminMode,
         },
       ]}
     />

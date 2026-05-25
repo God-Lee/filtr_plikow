@@ -5,6 +5,7 @@ import type {
   NamingStandardConfig,
   NamingStandardEditableSection,
   NamingStandardEntry,
+  NamingStandardVersionKey,
   NamingStandardsData,
   NamingStandardRuntimeValues,
 } from "./types";
@@ -127,6 +128,12 @@ function createConfig(
   path = "",
   backupsPath = "",
   lastReportPath = "",
+  versionKey: NamingStandardVersionKey = "v4",
+  versionLabel = "v4.0",
+  activeRuntimeVersion: NamingStandardVersionKey = "v4",
+  adminPasswordConfigured = false,
+  sharedPath = "",
+  syncMessage = "",
 ): NamingStandardConfig {
   const sanitizedValues = sanitizeNamingStandardData(values);
 
@@ -135,6 +142,12 @@ function createConfig(
     backupsPath,
     lastReportPath,
     source,
+    versionKey,
+    versionLabel,
+    activeRuntimeVersion,
+    adminPasswordConfigured,
+    sharedPath,
+    syncMessage,
     values: sanitizedValues,
     activeValues: projectNamingStandardValues(sanitizedValues, "active"),
     allValues: projectNamingStandardValues(sanitizedValues, "all"),
@@ -180,11 +193,17 @@ export function useNamingStandardVersion() {
 
 export function setNamingStandardConfig(nextConfig: NamingStandardConfig) {
   currentConfig = createConfig(
-    nextConfig.source === "userData" ? "userData" : "bundled",
+    nextConfig.source,
     nextConfig.values,
     typeof nextConfig.path === "string" ? nextConfig.path : "",
     typeof nextConfig.backupsPath === "string" ? nextConfig.backupsPath : "",
     typeof nextConfig.lastReportPath === "string" ? nextConfig.lastReportPath : "",
+    nextConfig.versionKey,
+    typeof nextConfig.versionLabel === "string" ? nextConfig.versionLabel : "v4.0",
+    nextConfig.activeRuntimeVersion,
+    Boolean(nextConfig.adminPasswordConfigured),
+    typeof nextConfig.sharedPath === "string" ? nextConfig.sharedPath : "",
+    typeof nextConfig.syncMessage === "string" ? nextConfig.syncMessage : "",
   );
   emitChange();
 }

@@ -5,6 +5,7 @@ import type {
   FileRecord,
   FilterColumnKey,
   FilterGroup,
+  ProjectNamingStandardVersion,
   SortConfig,
   SortKey,
 } from "../../app/types";
@@ -47,19 +48,28 @@ export const SORTABLE_COLUMNS: Array<{ key: SortKey; label: string; className?: 
   { key: "phase", label: "Faza" },
   { key: "disciplineCode", label: "Branża" },
   { key: "documentType", label: "Typ" },
+  { key: "buildingCode", label: "Budynek" },
   { key: "level", label: "Poziom" },
   { key: "drawingNumber", label: "Nr rysunku" },
   { key: "revision", label: "Rewizja" },
   { key: "status", label: "Status" },
 ];
 
-export const DEFAULT_VISIBLE_COLUMN_KEYS = SORTABLE_COLUMNS.map((column) => column.key);
+export function getDefaultVisibleColumnKeys(
+  namingStandardVersion: ProjectNamingStandardVersion = 3,
+): FilterColumnKey[] {
+  const defaultKeys = SORTABLE_COLUMNS.map((column) => column.key);
+  return namingStandardVersion === 4 ? defaultKeys : defaultKeys.filter((columnKey) => columnKey !== "buildingCode");
+}
+
+export const DEFAULT_VISIBLE_COLUMN_KEYS = getDefaultVisibleColumnKeys(3);
 
 export const FILTER_GROUPS: FilterGroup<FileRecord>[] = [
   { key: "extensionLabel", label: "Typ plików", getValue: (file) => getExtensionFilterLabel(file) },
   { key: "phase", label: "Faza", getValue: (file) => getPhaseFilterLabel(file) },
   { key: "disciplineCode", label: "Branża", getValue: (file) => getDisciplineFilterLabel(file) },
   { key: "documentType", label: "Typ", getValue: (file) => getDocumentTypeFilterLabel(file) },
+  { key: "buildingCode", label: "Budynek", getValue: (file) => getBuildingFilterLabel(file) },
   { key: "level", label: "Poziom", getValue: (file) => getLevelFilterLabel(file) },
   { key: "revision", label: "Rewizja", getValue: (file) => getRevisionFilterLabel(file) },
   { key: "status", label: "Status", getValue: (file) => getStatusFilterLabel(file) },
@@ -92,18 +102,23 @@ export function getValidationLabel(file: FileRecord) {
   return file.invalidReason === "Błędna lokalizacja" ? "Błędna lokalizacja" : "Błędna nazwa";
 }
 
-export function sanitizeVisibleColumnKeys(columnKeys: unknown): FilterColumnKey[] {
+export function sanitizeVisibleColumnKeys(
+  columnKeys: unknown,
+  namingStandardVersion: ProjectNamingStandardVersion = 3,
+): FilterColumnKey[] {
+  const defaultVisibleColumnKeys = getDefaultVisibleColumnKeys(namingStandardVersion);
+
   if (!Array.isArray(columnKeys)) {
-    return DEFAULT_VISIBLE_COLUMN_KEYS;
+    return defaultVisibleColumnKeys;
   }
 
-  const allowedColumnKeys = new Set<SortKey>(SORTABLE_COLUMNS.map((column) => column.key));
+  const allowedColumnKeys = new Set<SortKey>(getDefaultVisibleColumnKeys(namingStandardVersion));
   const visibleColumnKeys = columnKeys.filter(
     (columnKey): columnKey is FilterColumnKey =>
       typeof columnKey === "string" && allowedColumnKeys.has(columnKey as SortKey),
   );
 
-  return visibleColumnKeys.length > 0 ? Array.from(new Set(visibleColumnKeys)) : DEFAULT_VISIBLE_COLUMN_KEYS;
+  return visibleColumnKeys.length > 0 ? Array.from(new Set(visibleColumnKeys)) : defaultVisibleColumnKeys;
 }
 
 export function getSortValue(file: FileRecord, sortKey: SortKey) {
@@ -122,6 +137,8 @@ export function getSortValue(file: FileRecord, sortKey: SortKey) {
       return file.parsedSegments?.disciplineCode ?? "";
     case "documentType":
       return file.parsedSegments?.documentType ?? "";
+    case "buildingCode":
+      return file.parsedSegments?.buildingCode ?? "";
     case "level":
       return file.parsedSegments?.level ?? "";
     case "drawingNumber":
@@ -205,9 +222,14 @@ export function getFilterOptions(
 export function getVisibleFilterGroups(
   filterOptions: FilterOptionMap,
   shouldHideExtensionFilter: boolean,
+  namingStandardVersion: ProjectNamingStandardVersion = 3,
 ) {
   return FILTER_GROUPS.filter((group) => {
     if (group.key === "extensionLabel" && shouldHideExtensionFilter) {
+      return false;
+    }
+
+    if (group.key === "buildingCode" && namingStandardVersion !== 4) {
       return false;
     }
 
@@ -219,6 +241,7 @@ export function sanitizeSelectedFilters(
   filters: FilterOptionMap,
   filterOptions: FilterOptionMap,
   shouldHideExtensionFilter: boolean,
+  namingStandardVersion: ProjectNamingStandardVersion = 3,
 ) {
   let hasChanges = false;
   const nextFilters: FilterOptionMap = { ...filters };
@@ -228,6 +251,8 @@ export function sanitizeSelectedFilters(
     const nextValues =
       group.key === "extensionLabel" && shouldHideExtensionFilter
         ? []
+        : group.key === "buildingCode" && namingStandardVersion !== 4
+          ? []
         : selectedValues.filter((value) => (filterOptions[group.key] ?? []).includes(value));
 
     if (
@@ -362,6 +387,15 @@ function getDocumentTypeFilterLabel(file: FileRecord) {
   return getMappedFilterLabel(file.parsedSegments?.documentType, DOCUMENT_TYPE_LABELS);
 }
 
+function getBuildingFilterLabel(file: FileRecord) {
+  const buildingCode = file.parsedSegments?.buildingCode;
+  if (!buildingCode) {
+    return "Błędnie nazwane";
+  }
+
+  return buildingCode === "X" ? "X - Wiele budynków" : `${buildingCode} - Budynek ${buildingCode}`;
+}
+
 function getLevelFilterLabel(file: FileRecord) {
   return getMappedFilterLabel(file.parsedSegments?.level, LEVEL_LABELS);
 }
@@ -388,6 +422,7 @@ function getParsedSegmentLabels(file: FileRecord) {
     file.parsedSegments?.documentType
       ? DOCUMENT_TYPE_LABELS[file.parsedSegments.documentType] ?? file.parsedSegments.documentType
       : "",
+    file.parsedSegments?.buildingCode ? getBuildingFilterLabel(file) : "",
     file.parsedSegments?.level ? LEVEL_LABELS[file.parsedSegments.level] ?? file.parsedSegments.level : "",
     file.parsedSegments?.revision
       ? REVISION_LABELS[file.parsedSegments.revision] ?? file.parsedSegments.revision
@@ -414,6 +449,7 @@ function buildFileSearchTokens(file: FileRecord) {
     file.parsedSegments?.phase ?? "",
     file.parsedSegments?.disciplineCode ?? "",
     file.parsedSegments?.documentType ?? "",
+    file.parsedSegments?.buildingCode ?? "",
     file.parsedSegments?.level ?? "",
     file.parsedSegments?.drawingNumber ?? "",
     file.parsedSegments?.revision ?? "",
@@ -638,6 +674,13 @@ function extractOptions(files: FileRecord[], group: FilterGroup<FileRecord>) {
       "ZSO - Zestawienie stolarki okiennej",
       "ZST - Zestawienie",
       "ZSW - Zestawienie witryn",
+    ]);
+  }
+
+  if (group.key === "buildingCode") {
+    return sortWithInvalidLast(options, [
+      ...Array.from("ABCDEFGHI", (code) => `${code} - Budynek ${code}`),
+      "X - Wiele budynków",
     ]);
   }
 

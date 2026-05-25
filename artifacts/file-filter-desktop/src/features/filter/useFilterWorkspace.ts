@@ -15,6 +15,7 @@ import type {
   DecodeSourceFile,
   FilterColumnKey,
   NoticeTone,
+  ProjectProfileExportOptions,
   ScanResult,
   SortConfig,
   SortKey,
@@ -42,6 +43,11 @@ import {
 } from "./domain";
 
 type FilterOptionMap = Record<string, string[]>;
+type ProjectProfileConfiguratorState = {
+  projectName: string;
+  projectNumber: string;
+  namingStandardVersion: 3 | 4;
+};
 const VISIBLE_FILTER_COLUMNS_STORAGE_KEY = "file-filter.visibleColumnKeys";
 const INITIAL_DATE_FILTERS: DateFilterMap = {
   createdAt: null,
@@ -55,6 +61,25 @@ function getInitialVisibleColumnKeys() {
   } catch {
     return DEFAULT_VISIBLE_COLUMN_KEYS;
   }
+}
+
+function getProjectNumberFromName(projectName: string) {
+  return /^(\d{5})/.exec(projectName)?.[1] ?? "";
+}
+
+function ensureVisibleColumnsForStandard(columnKeys: FilterColumnKey[], namingStandardVersion: 3 | 4) {
+  const sanitized = sanitizeVisibleColumnKeys(columnKeys, namingStandardVersion);
+  if (namingStandardVersion !== 4 || sanitized.includes("buildingCode")) {
+    return sanitized;
+  }
+
+  const documentTypeIndex = sanitized.indexOf("documentType");
+  const insertIndex = documentTypeIndex >= 0 ? documentTypeIndex + 1 : sanitized.length;
+  return [
+    ...sanitized.slice(0, insertIndex),
+    "buildingCode" as const,
+    ...sanitized.slice(insertIndex),
+  ];
 }
 
 export function useFilterWorkspace() {
@@ -74,6 +99,9 @@ export function useFilterWorkspace() {
   const [reportMessage, setReportMessage] = useState("");
   const [reportMessageType, setReportMessageType] = useState<Exclude<NoticeTone, "muted">>("success");
   const [exportingInvalidReport, setExportingInvalidReport] = useState(false);
+  const [exportingProjectProfile, setExportingProjectProfile] = useState(false);
+  const [projectProfileConfigurator, setProjectProfileConfigurator] =
+    useState<ProjectProfileConfiguratorState | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [showInvalidOnly, setShowInvalidOnly] = useState(false);
   const [showValidOnly, setShowValidOnly] = useState(false);
@@ -149,6 +177,7 @@ export function useFilterWorkspace() {
 
   const shouldHideExtensionFilter = getShouldHideExtensionFilter(filters);
   const shouldRemovePdfExtensionOption = getShouldRemovePdfExtensionOption(filters);
+  const currentNamingStandardVersion = scanResult?.namingStandardVersion ?? 3;
 
   const baseMatchingFiles = useMemo(
     () => filterFilesBySearch(scanResult?.files ?? [], deferredSearchQuery),
@@ -161,8 +190,8 @@ export function useFilterWorkspace() {
   );
 
   const visibleFilterGroups = useMemo(
-    () => getVisibleFilterGroups(filterOptions, shouldHideExtensionFilter),
-    [filterOptions, shouldHideExtensionFilter],
+    () => getVisibleFilterGroups(filterOptions, shouldHideExtensionFilter, currentNamingStandardVersion),
+    [currentNamingStandardVersion, filterOptions, shouldHideExtensionFilter],
   );
 
   const filteredProjects = useMemo(
@@ -267,8 +296,11 @@ export function useFilterWorkspace() {
   }, [selectedProject]);
 
   useEffect(() => {
-    setFilters((current) => sanitizeSelectedFilters(current, filterOptions, shouldHideExtensionFilter));
-  }, [filterOptions, shouldHideExtensionFilter]);
+    setFilters((current) =>
+      sanitizeSelectedFilters(current, filterOptions, shouldHideExtensionFilter, currentNamingStandardVersion),
+    );
+    setVisibleColumnKeys((current) => ensureVisibleColumnsForStandard(current, currentNamingStandardVersion));
+  }, [currentNamingStandardVersion, filterOptions, shouldHideExtensionFilter]);
 
   useEffect(() => {
     const availableFileIds = new Set((scanResult?.files ?? []).map((file) => file.id));
@@ -295,7 +327,7 @@ export function useFilterWorkspace() {
 
   async function runScan(projectName: string) {
     if (!projectName) {
-      return;
+      return null;
     }
 
     setScanning(true);
@@ -308,6 +340,7 @@ export function useFilterWorkspace() {
         setScanResult(result);
         setFilters(INITIAL_FILTERS);
         setExpandedGroups(INITIAL_EXPANDED_GROUPS);
+        setVisibleColumnKeys((current) => ensureVisibleColumnsForStandard(current, result.namingStandardVersion));
         setDateFilters(INITIAL_DATE_FILTERS);
         setSearchQuery("");
         setShowInvalidOnly(false);
@@ -315,8 +348,10 @@ export function useFilterWorkspace() {
         setShowSelectedOnly(false);
         setSelectedFileIds((current) => current.filter((fileId) => availableFileIds.has(fileId)));
       });
+      return result;
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "Nie udało się przeskanować projektu.");
+      return null;
     } finally {
       setScanning(false);
     }
@@ -410,6 +445,67 @@ export function useFilterWorkspace() {
       setReportMessage(error instanceof Error ? error.message : "Nie udało się wyeksportować raportu.");
     } finally {
       setExportingInvalidReport(false);
+    }
+  }
+
+  async function handleExportProjectProfile() {
+    if (!selectedProject) {
+      setReportMessageType("error");
+      setReportMessage("Wybierz projekt, żeby wyeksportować profil JSON.");
+      return;
+    }
+
+    const projectNumber = getProjectNumberFromName(selectedProject);
+    if (!projectNumber) {
+      setReportMessageType("error");
+      setReportMessage("Projekt nie ma poprawnego pięciocyfrowego numeru.");
+      return;
+    }
+
+    dismissReportMessage();
+    const profileScanResult =
+      scanResult?.projectName === selectedProject ? scanResult : await runScan(selectedProject);
+    if (!profileScanResult) {
+      setReportMessageType("error");
+      setReportMessage("Nie udało się odczytać standardu projektu.");
+      return;
+    }
+
+    setProjectProfileConfigurator({
+      projectName: selectedProject,
+      projectNumber,
+      namingStandardVersion: profileScanResult.namingStandardVersion,
+    });
+  }
+
+  function handleCancelProjectProfileExport() {
+    if (!exportingProjectProfile) {
+      setProjectProfileConfigurator(null);
+    }
+  }
+
+  async function handleConfirmProjectProfileExport(options?: ProjectProfileExportOptions) {
+    if (!projectProfileConfigurator) {
+      return;
+    }
+
+    setExportingProjectProfile(true);
+    setErrorMessage("");
+
+    try {
+      const result = await fileFilterApi.exportProjectProfile(projectProfileConfigurator.projectName, options);
+      if (!result.saved) {
+        return;
+      }
+
+      setProjectProfileConfigurator(null);
+      setReportMessageType("success");
+      setReportMessage(`Profil JSON zapisano: ${result.profilePath}`);
+    } catch (error) {
+      setReportMessageType("error");
+      setReportMessage(error instanceof Error ? error.message : "Nie udało się wyeksportować profilu JSON.");
+    } finally {
+      setExportingProjectProfile(false);
     }
   }
 
@@ -563,12 +659,16 @@ export function useFilterWorkspace() {
     errorMessage,
     expandedGroups,
     exportingInvalidReport,
+    exportingProjectProfile,
     filteredProjects,
     filterOptions,
     filters,
     handleChooseRoot,
     handleCompactModeToggle,
     handleExportInvalidFilesReport,
+    handleExportProjectProfile,
+    handleCancelProjectProfileExport,
+    handleConfirmProjectProfileExport,
     handleFavoriteToggle,
     handleProjectSelect,
     handleProjectQueryChange,
@@ -582,6 +682,7 @@ export function useFilterWorkspace() {
     projectOptionRefs,
     projectPickerOpen,
     projectPickerRef,
+    projectProfileConfigurator,
     projectQuery,
     projectsRoot,
     reportMessage,

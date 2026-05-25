@@ -21,8 +21,31 @@ const DISCIPLINE_FOLDERS = [
 const IGNORED_EXTENSIONS = new Set([".bak", ".dwl", ".dwl2", ".log", ".pat", ".pcp"]);
 const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png"]);
 const PROJECT_DESIGN_FOLDER = "4. Projektowanie";
+const PROJECT_SETTINGS_FILE_NAME = "nazewnictwo.json";
 const STATUS_CONFLICT_REASON =
   "W folderze znajdują się dwa te same pliki o różnym statusie, np. S0 i S1";
+
+function getProjectDesignPath(projectPath) {
+  return path.join(projectPath, PROJECT_DESIGN_FOLDER);
+}
+
+function getProjectSettingsPath(projectPath) {
+  return path.join(getProjectDesignPath(projectPath), PROJECT_SETTINGS_FILE_NAME);
+}
+
+async function getProjectNamingStandardVersion(projectPath) {
+  try {
+    const raw = await fs.readFile(getProjectSettingsPath(projectPath), "utf8");
+    const parsed = JSON.parse(raw);
+    return parsed?.namingStandardVersion === 4 ? 4 : 3;
+  } catch {
+    return 3;
+  }
+}
+
+function getNamingStandardVersionKey(namingStandardVersion) {
+  return namingStandardVersion === 4 ? "v4" : "v3";
+}
 
 async function listProjects(projectsRoot) {
   await assertProjectsRootAvailable(projectsRoot);
@@ -45,7 +68,7 @@ async function listProjects(projectsRoot) {
 }
 
 async function hasRequiredProjectSourceFolders(projectPath) {
-  const projectDesignPath = path.join(projectPath, PROJECT_DESIGN_FOLDER);
+  const projectDesignPath = getProjectDesignPath(projectPath);
   const requiredFolders = SOURCE_FOLDERS.map((source) => path.join(projectDesignPath, source.folderName));
   const existingFolders = await Promise.all(requiredFolders.map((folderPath) => directoryExists(folderPath)));
 
@@ -123,6 +146,7 @@ function getStatusConflictKey(file) {
     segments.phase,
     segments.disciplineCode,
     segments.documentType,
+    segments.buildingCode,
     segments.level,
     segments.drawingNumber,
     segments.revision,
@@ -162,9 +186,15 @@ function markStatusConflicts(files) {
 async function scanProject(projectsRoot, projectName) {
   const projectPath = await getValidatedProjectPath(projectsRoot, projectName);
   const projectNumber = getProjectNumber(projectName);
-  const projectDesignPath = path.join(projectPath, PROJECT_DESIGN_FOLDER);
-  const namingStandardConfig = await loadNamingStandard();
-  const allowedSegmentValues = buildAllowedSegmentValues(namingStandardConfig.activeValues);
+  const projectDesignPath = getProjectDesignPath(projectPath);
+  const namingStandardVersion = await getProjectNamingStandardVersion(projectPath);
+  const namingStandardConfig = await loadNamingStandard({
+    versionKey: getNamingStandardVersionKey(namingStandardVersion),
+  });
+  const allowedSegmentValues = buildAllowedSegmentValues(
+    namingStandardConfig.activeValues,
+    getNamingStandardVersionKey(namingStandardVersion),
+  );
 
   const results = [];
   const missingFolders = [];
@@ -238,6 +268,7 @@ async function scanProject(projectsRoot, projectName) {
   return {
     projectName,
     projectPath,
+    namingStandardVersion,
     scannedAt: new Date().toISOString(),
     totalFiles: results.length,
     validCount: results.filter((file) => file.isValid).length,
@@ -248,6 +279,7 @@ async function scanProject(projectsRoot, projectName) {
 }
 
 module.exports = {
+  getProjectNamingStandardVersion,
   listProjects,
   markStatusConflicts,
   scanProject,

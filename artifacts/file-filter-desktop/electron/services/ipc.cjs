@@ -3,11 +3,21 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { copyNamingFiles, listNamingFiles } = require("./naming.cjs");
 const { loadDecodingDictionary } = require("./decoding-config.cjs");
+const { exportProjectProfile } = require("./project-profile.cjs");
 const { listProjects, scanProject } = require("./projects.cjs");
 const { chooseDirectory, exportInvalidFilesReport } = require("./report.cjs");
 const { isPathInside } = require("./fs-utils.cjs");
 const { loadSettings, saveSettings } = require("./settings.cjs");
-const { loadNamingStandard, saveNamingStandard } = require("./standard-config.cjs");
+const {
+  changeNamingStandardAdminPassword,
+  exportNamingStandardWorkbook,
+  listNamingStandardVersions,
+  loadNamingStandard,
+  publishNamingStandard,
+  saveNamingStandard,
+  setNamingStandardAdminPassword,
+  verifyNamingStandardAdminPassword,
+} = require("./standard-config.cjs");
 
 async function chooseProjectsRoot() {
   const selected = await dialog.showOpenDialog({
@@ -67,8 +77,38 @@ async function openPathOrThrow(targetPath, failurePrefix) {
 
 function registerIpcHandlers() {
   ipcMain.handle("settings:get", async () => loadSettings());
-  ipcMain.handle("standard:get", async () => loadNamingStandard());
-  ipcMain.handle("standard:save", async (_event, values) => saveNamingStandard(values));
+  ipcMain.handle("standard:get", async (_event, versionKey) => {
+    const settings = await loadSettings();
+    return loadNamingStandard({ projectsRoot: settings.projectsRoot, versionKey });
+  });
+  ipcMain.handle("standard:listVersions", async () => {
+    const settings = await loadSettings();
+    return listNamingStandardVersions({ projectsRoot: settings.projectsRoot });
+  });
+  ipcMain.handle("standard:save", async (_event, values, versionKey) => {
+    const settings = await loadSettings();
+    return saveNamingStandard(values, { projectsRoot: settings.projectsRoot, versionKey });
+  });
+  ipcMain.handle("standard:publish", async (_event, values, versionKey) => {
+    const settings = await loadSettings();
+    return publishNamingStandard(values, { projectsRoot: settings.projectsRoot, versionKey });
+  });
+  ipcMain.handle("standard:setAdminPassword", async (_event, password) => {
+    const settings = await loadSettings();
+    return setNamingStandardAdminPassword(password, { projectsRoot: settings.projectsRoot });
+  });
+  ipcMain.handle("standard:verifyAdminPassword", async (_event, password) => {
+    const settings = await loadSettings();
+    return verifyNamingStandardAdminPassword(password, { projectsRoot: settings.projectsRoot });
+  });
+  ipcMain.handle("standard:changeAdminPassword", async (_event, currentPassword, nextPassword) => {
+    const settings = await loadSettings();
+    return changeNamingStandardAdminPassword(currentPassword, nextPassword, { projectsRoot: settings.projectsRoot });
+  });
+  ipcMain.handle("standard:exportWorkbook", async (_event, versionKey) => {
+    const settings = await loadSettings();
+    return exportNamingStandardWorkbook({ projectsRoot: settings.projectsRoot, versionKey });
+  });
   ipcMain.handle("settings:chooseRoot", async () => chooseProjectsRoot());
   ipcMain.handle("settings:updateFavorites", async (_event, favoriteProjects) => {
     const currentSettings = await loadSettings();
@@ -103,6 +143,10 @@ function registerIpcHandlers() {
   ipcMain.handle("projects:scan", async (_event, projectName) => {
     const settings = await loadSettings();
     return scanProject(settings.projectsRoot, projectName);
+  });
+  ipcMain.handle("projects:exportProfile", async (_event, projectName, options) => {
+    const settings = await loadSettings();
+    return exportProjectProfile(settings.projectsRoot, projectName, options);
   });
   ipcMain.handle("decoding:getDictionary", async () => loadDecodingDictionary());
   ipcMain.handle("dialog:chooseDirectory", async (_event, title) => chooseDirectory(title));

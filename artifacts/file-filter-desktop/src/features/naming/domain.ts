@@ -1,5 +1,6 @@
 import { joinWindowsPath, normalizeFileSystemPath, normalizeFileSystemPathList } from "../../app/utils/path";
 import {
+  getNamingStandardConfigSnapshot,
   getNamingStandardAllValuesSnapshot,
   getNamingStandardSnapshot,
   subscribeNamingStandard,
@@ -18,7 +19,7 @@ import wordIcon from "../../assets/extension-icons/word.svg";
 import excelIcon from "../../assets/extension-icons/excel.svg";
 import dwgIcon from "../../assets/extension-icons/dwg.svg";
 
-const DOCUMENT_TYPE_ALIASES: Record<string, string[]> = {
+export const DOCUMENT_TYPE_ALIASES: Record<string, string[]> = {
   SCH: ["schemat", "rozwiniecie", "rozwinięcia", "rozwiniecia"],
   ROG: ["rzut", "rzut ogolny", "rzut ogólny"],
   RFU: ["fundament", "fundamentow", "fundamentów"],
@@ -41,7 +42,7 @@ const DOCUMENT_TYPE_ALIASES: Record<string, string[]> = {
   ZJA: ["zjazd", "projekt zjazdu"],
 };
 
-const LEVEL_ALIASES: Record<string, string[]> = {
+export const LEVEL_ALIASES: Record<string, string[]> = {
   P0: ["parter"],
   P1: ["pietro 1", "piętro 1", "1 pietro", "1 piętro", "p1"],
   P2: ["pietro 2", "piętro 2", "2 pietro", "2 piętro", "p2"],
@@ -52,7 +53,7 @@ const LEVEL_ALIASES: Record<string, string[]> = {
   M1: ["polpietro 1", "półpiętro 1", "m1"],
 };
 
-const PHASE_ALIASES: Record<string, string[]> = {
+export const PHASE_ALIASES: Record<string, string[]> = {
   PB: ["projekt budowlany", "projekt arch-bud", "projekt architektoniczno-budowlany", "pzt"],
   PT: ["projekt techn", "projekt techniczny"],
   PW: ["projekt wykonawczy"],
@@ -425,12 +426,32 @@ export function parseStandardizedFileName(fileName: string): ParsedStandardName 
 
   const baseName = fileName.slice(0, extensionStart);
   const segments = baseName.split("-").map((segment) => segment.trim().toUpperCase());
+  const activeVersion = getNamingStandardConfigSnapshot().activeRuntimeVersion;
 
-  if (segments.length !== 8) {
+  if (activeVersion === "v4" && segments.length !== 9) {
     return null;
   }
 
-  const [projectNumber, phase, disciplineCode, documentType, level, drawingNumber, revision, status] = segments;
+  if (activeVersion !== "v4" && segments.length !== 8) {
+    return null;
+  }
+
+  const [
+    projectNumber,
+    phase,
+    disciplineCode,
+    documentType,
+    buildingCodeOrLevel,
+    levelOrDrawingNumber,
+    drawingNumberOrRevision,
+    revisionOrStatus,
+    statusOnlyV4,
+  ] = segments;
+  const buildingCode = activeVersion === "v4" ? buildingCodeOrLevel : undefined;
+  const level = activeVersion === "v4" ? levelOrDrawingNumber : buildingCodeOrLevel;
+  const drawingNumber = activeVersion === "v4" ? drawingNumberOrRevision : levelOrDrawingNumber;
+  const revision = activeVersion === "v4" ? revisionOrStatus : drawingNumberOrRevision;
+  const status = activeVersion === "v4" ? statusOnlyV4 : revisionOrStatus;
 
   if (!/^\d{5}$/.test(projectNumber)) {
     return null;
@@ -465,6 +486,7 @@ export function parseStandardizedFileName(fileName: string): ParsedStandardName 
     phase,
     disciplineCode,
     documentType,
+    ...(buildingCode ? { buildingCode } : {}),
     level,
     drawingNumber,
     revision,

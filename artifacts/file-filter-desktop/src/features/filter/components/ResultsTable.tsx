@@ -13,31 +13,10 @@ import type {
 import { FilterSummaryBar } from "./FilterSummaryBar";
 import { SORTABLE_COLUMNS, getValidationLabel } from "../domain";
 
-type TableViewMode = "comfortable" | "narrow";
-
-const TABLE_VIEW_MODE_STORAGE_KEY = "file-filter.tableViewMode";
 const COLUMN_ORDER_STORAGE_KEY = "file-filter.columnOrder";
-const CHECK_COLUMN_WIDTH = 46;
-const NARROW_ACTIONS_COLUMN_WIDTH = 118;
-const STANDARD_VALID_FILENAME_SAMPLE = "25144-CR-CR-PDW-XX-X01-R07-S0.dwg";
 const DEFAULT_REORDERABLE_COLUMN_KEYS = SORTABLE_COLUMNS
   .map((column) => column.key)
   .filter((columnKey) => columnKey !== "fileName") as FilterColumnKey[];
-const NARROW_COLUMN_MIN_WIDTHS: Partial<Record<FilterColumnKey, number>> = {
-  fileName: 72,
-  isValid: 112,
-  createdAt: 102,
-  modifiedAt: 132,
-  phase: 72,
-  disciplineCode: 82,
-  documentType: 68,
-  level: 78,
-  drawingNumber: 118,
-  revision: 82,
-  status: 82,
-};
-
-let textMeasureCanvas: HTMLCanvasElement | null = null;
 
 const DATE_FILTER_LABELS: Record<DateFilterPreset, string> = {
   today: "Dzisiaj",
@@ -52,14 +31,6 @@ function shouldToggleSelectionFromTarget(target: EventTarget | null) {
 
 function isDateFilterKey(columnKey: FilterColumnKey): columnKey is DateFilterKey {
   return columnKey === "createdAt" || columnKey === "modifiedAt";
-}
-
-function getInitialTableViewMode(): TableViewMode {
-  try {
-    return window.localStorage.getItem(TABLE_VIEW_MODE_STORAGE_KEY) === "narrow" ? "narrow" : "comfortable";
-  } catch {
-    return "comfortable";
-  }
 }
 
 function sanitizeColumnOrder(value: unknown): FilterColumnKey[] {
@@ -86,21 +57,6 @@ function getInitialColumnOrder() {
   } catch {
     return DEFAULT_REORDERABLE_COLUMN_KEYS;
   }
-}
-
-function measureTextWidth(text: string, font: string) {
-  if (typeof document === "undefined") {
-    return text.length * 8;
-  }
-
-  textMeasureCanvas ??= document.createElement("canvas");
-  const context = textMeasureCanvas.getContext("2d");
-  if (!context) {
-    return text.length * 8;
-  }
-
-  context.font = font;
-  return context.measureText(text).width;
 }
 
 function getDateInputValue(date: Date) {
@@ -163,13 +119,6 @@ function getDateFilterLabel(filter: DateFilterValue | null) {
   }
 
   return `${filter.from} - ${filter.to}`;
-}
-
-function isWindowEffectivelyFullSize() {
-  return (
-    window.outerWidth >= window.screen.availWidth - 12 &&
-    window.outerHeight >= window.screen.availHeight - 12
-  );
 }
 
 function formatFileDate(value: string | null | undefined) {
@@ -247,6 +196,8 @@ function renderColumnCell(
       return <td key={columnKey}>{file.parsedSegments?.disciplineCode ?? "-"}</td>;
     case "documentType":
       return <td key={columnKey}>{file.parsedSegments?.documentType ?? "-"}</td>;
+    case "buildingCode":
+      return <td key={columnKey}>{file.parsedSegments?.buildingCode ?? "-"}</td>;
     case "level":
       return <td key={columnKey}>{file.parsedSegments?.level ?? "-"}</td>;
     case "drawingNumber":
@@ -261,6 +212,7 @@ function renderColumnCell(
 }
 
 type ResultsTableProps = {
+  compactMode: boolean;
   dateFilters: Record<DateFilterKey, DateFilterValue | null>;
   onClearSelection: () => void;
   onDecodeSelected: () => void;
@@ -270,6 +222,7 @@ type ResultsTableProps = {
   onSetDateFilter: (dateKey: DateFilterKey, filter: DateFilterValue | null) => void;
   onShowInFolder: (targetPath: string) => void;
   onToggleColumnVisibility: (columnKey: FilterColumnKey) => void;
+  onToggleCompactMode: (compactMode: boolean) => void;
   onToggleSelectedOnly: (checked: boolean) => void;
   resultsCountLabel: string;
   searchQuery: string;
@@ -287,6 +240,7 @@ type ResultsTableProps = {
 };
 
 export function ResultsTable({
+  compactMode,
   dateFilters,
   onClearSelection,
   onDecodeSelected,
@@ -296,6 +250,7 @@ export function ResultsTable({
   onSetDateFilter,
   onShowInFolder,
   onToggleColumnVisibility,
+  onToggleCompactMode,
   onToggleSelectedOnly,
   resultsCountLabel,
   searchQuery,
@@ -312,7 +267,6 @@ export function ResultsTable({
   visibleColumnKeys,
 }: ResultsTableProps) {
   const [columnsMenuOpen, setColumnsMenuOpen] = useState(false);
-  const [tableViewMode, setTableViewMode] = useState<TableViewMode>(getInitialTableViewMode);
   const [columnOrder, setColumnOrder] = useState<FilterColumnKey[]>(getInitialColumnOrder);
   const [draggedColumnKey, setDraggedColumnKey] = useState<FilterColumnKey | null>(null);
   const [dragOverColumnKey, setDragOverColumnKey] = useState<FilterColumnKey | null>(null);
@@ -323,11 +277,17 @@ export function ResultsTable({
   const columnsMenuRef = useRef<HTMLDivElement | null>(null);
   const dateMenuRef = useRef<HTMLDivElement | null>(null);
   const resultsPanelRef = useRef<HTMLElement | null>(null);
-  const wasWindowFullSizeRef = useRef<boolean | null>(null);
   const visibleColumnKeySet = useMemo(() => new Set(visibleColumnKeys), [visibleColumnKeys]);
+  const availableColumns = useMemo(
+    () =>
+      SORTABLE_COLUMNS.filter(
+        (column) => column.key !== "buildingCode" || scanResult?.namingStandardVersion === 4,
+      ),
+    [scanResult?.namingStandardVersion],
+  );
   const visibleColumns = useMemo(
     () => {
-      const columnsByKey = new Map(SORTABLE_COLUMNS.map((column) => [column.key, column]));
+      const columnsByKey = new Map(availableColumns.map((column) => [column.key, column]));
       const fileColumn = columnsByKey.get("fileName");
       const orderedColumns = columnOrder
         .map((columnKey) => columnsByKey.get(columnKey))
@@ -338,46 +298,9 @@ export function ResultsTable({
         ...orderedColumns,
       ].filter((column) => visibleColumnKeySet.has(column.key));
     },
-    [columnOrder, visibleColumnKeySet],
-  );
-  const narrowColumnWidths = useMemo(() => {
-    const correctlyNamedFileNames = sortedFiles.filter((file) => file.isValid).map((file) => file.fileName);
-    const longestVisibleFileName = [STANDARD_VALID_FILENAME_SAMPLE, ...correctlyNamedFileNames].reduce(
-      (longest, fileName) => (fileName.length > longest.length ? fileName : longest),
-      "Plik",
-    );
-    const fileNameWidth = Math.ceil(
-      measureTextWidth(longestVisibleFileName, "700 16px Trebuchet MS, Segoe UI, sans-serif") + 38,
-    );
-
-    return Object.fromEntries(
-      visibleColumns.map((column) => {
-        if (column.key === "fileName") {
-          return [column.key, Math.max(NARROW_COLUMN_MIN_WIDTHS.fileName ?? 0, fileNameWidth)];
-        }
-
-        const labelWidth = Math.ceil(
-          measureTextWidth(column.label.toUpperCase(), "700 12px Trebuchet MS, Segoe UI, sans-serif") +
-            column.label.length +
-            46,
-        );
-
-        return [column.key, Math.max(NARROW_COLUMN_MIN_WIDTHS[column.key] ?? 64, labelWidth)];
-      }),
-    ) as Record<FilterColumnKey, number>;
-  }, [sortedFiles, visibleColumns]);
-  const narrowTableWidth = useMemo(
-    () =>
-      CHECK_COLUMN_WIDTH +
-      visibleColumns.reduce((sum, column) => sum + narrowColumnWidths[column.key], 0) +
-      NARROW_ACTIONS_COLUMN_WIDTH,
-    [narrowColumnWidths, visibleColumns],
+    [availableColumns, columnOrder, visibleColumnKeySet],
   );
   const allVisibleSelected = sortedFiles.length > 0 && sortedFiles.every((file) => selectedFileIds.includes(file.id));
-
-  function toggleViewMode() {
-    setTableViewMode((current) => (current === "narrow" ? "comfortable" : "narrow"));
-  }
 
   function openDateFilterMenu(dateKey: DateFilterKey, event: ReactMouseEvent) {
     event.preventDefault();
@@ -419,7 +342,6 @@ export function ResultsTable({
   }
 
   function resetTableView() {
-    setTableViewMode("comfortable");
     setColumnOrder(DEFAULT_REORDERABLE_COLUMN_KEYS);
     setColumnsMenuOpen(false);
   }
@@ -474,42 +396,6 @@ export function ResultsTable({
   }, []);
 
   useEffect(() => {
-    function syncViewModeWithWindowSize() {
-      const isFullSize = isWindowEffectivelyFullSize();
-
-      if (wasWindowFullSizeRef.current === null) {
-        wasWindowFullSizeRef.current = isFullSize;
-        if (!isFullSize) {
-          setTableViewMode("narrow");
-        }
-        return;
-      }
-
-      if (wasWindowFullSizeRef.current && !isFullSize) {
-        setTableViewMode("narrow");
-      }
-
-      if (!wasWindowFullSizeRef.current && isFullSize) {
-        setTableViewMode("comfortable");
-      }
-
-      wasWindowFullSizeRef.current = isFullSize;
-    }
-
-    syncViewModeWithWindowSize();
-    window.addEventListener("resize", syncViewModeWithWindowSize);
-    return () => window.removeEventListener("resize", syncViewModeWithWindowSize);
-  }, []);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(TABLE_VIEW_MODE_STORAGE_KEY, tableViewMode);
-    } catch {
-      // Tryb widoku nadal działa w bieżącej sesji.
-    }
-  }, [tableViewMode]);
-
-  useEffect(() => {
     try {
       window.localStorage.setItem(COLUMN_ORDER_STORAGE_KEY, JSON.stringify(columnOrder));
     } catch {
@@ -548,10 +434,10 @@ export function ResultsTable({
           <div className="results-selection-actions">
             <button
               type="button"
-              className={`table-icon-button ${tableViewMode === "narrow" ? "active" : ""}`}
-              onClick={toggleViewMode}
-              aria-label={tableViewMode === "narrow" ? "Przełącz na widok komfortowy" : "Przełącz na widok wąski"}
-              data-tooltip={tableViewMode === "narrow" ? "Widok komfortowy" : "Widok wąski"}
+              className={`table-icon-button ${compactMode ? "active" : ""}`}
+              onClick={() => onToggleCompactMode(!compactMode)}
+              aria-label={compactMode ? "Wyłącz tryb kompaktowy" : "Włącz tryb kompaktowy"}
+              data-tooltip={compactMode ? "Wyłącz tryb kompaktowy" : "Tryb kompaktowy"}
             >
               <span className="window-restore-icon" aria-hidden="true" />
             </button>
@@ -569,7 +455,7 @@ export function ResultsTable({
               </button>
               {columnsMenuOpen ? (
                 <div className="table-columns-menu" aria-label="Widoczne kolumny">
-                  {SORTABLE_COLUMNS.map((column) => {
+                  {availableColumns.map((column) => {
                     const checked = visibleColumnKeySet.has(column.key);
                     const disabled = checked && visibleColumns.length === 1;
 
@@ -711,19 +597,7 @@ export function ResultsTable({
       ) : (
         <>
           <div className="table-wrap">
-            <table
-              className={`results-table ${tableViewMode === "narrow" ? "narrow-view" : "comfortable-view"}`}
-              style={tableViewMode === "narrow" ? { minWidth: narrowTableWidth, width: narrowTableWidth } : undefined}
-            >
-              {tableViewMode === "narrow" ? (
-                <colgroup>
-                  <col style={{ width: CHECK_COLUMN_WIDTH }} />
-                  {visibleColumns.map((column) => (
-                    <col key={column.key} style={{ width: narrowColumnWidths[column.key] }} />
-                  ))}
-                  <col style={{ width: NARROW_ACTIONS_COLUMN_WIDTH }} />
-                </colgroup>
-              ) : null}
+            <table className="results-table comfortable-view">
               <thead>
                 <tr>
                   <th className="column-check">

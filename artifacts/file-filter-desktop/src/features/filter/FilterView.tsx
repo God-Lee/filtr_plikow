@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { fileFilterApi } from "../../app/api";
+import type { ProjectProfileExportOptions } from "../../app/types";
 import { FilterControls } from "./components/FilterControls";
 import { FiltersPanel } from "./components/FiltersPanel";
 import { ResultsTable } from "./components/ResultsTable";
@@ -8,6 +10,125 @@ type FilterViewProps = {
   onDecodeSelected: () => void;
   workspace: ReturnType<typeof useFilterWorkspace>;
 };
+
+function getProfileBuildingCodes(options: ProjectProfileExportOptions) {
+  if (options.buildingMode !== "multi") {
+    return ["A", "X"];
+  }
+
+  return [
+    ...Array.from("ABCDEFGHI").slice(0, options.buildingCount ?? 2),
+    "X",
+  ];
+}
+
+function ProjectProfileExportModal({ workspace }: { workspace: ReturnType<typeof useFilterWorkspace> }) {
+  const [buildingMode, setBuildingMode] = useState<"single" | "multi">("single");
+  const [buildingCount, setBuildingCount] = useState(2);
+  const config = workspace.projectProfileConfigurator;
+
+  if (!config) {
+    return null;
+  }
+
+  const options: ProjectProfileExportOptions =
+    config.namingStandardVersion === 4
+      ? { buildingMode, buildingCount }
+      : {};
+  const buildingCodes = getProfileBuildingCodes(options);
+
+  return (
+    <div className="modal-backdrop" onMouseDown={workspace.handleCancelProjectProfileExport}>
+      <section
+        className="modal-card modal-card-wide project-profile-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="project-profile-modal-title"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <h3 id="project-profile-modal-title">Profil JSON dla Plikonazywacza</h3>
+        <div className="project-profile-summary">
+          <div>
+            <span>Projekt</span>
+            <strong>{config.projectNumber}</strong>
+          </div>
+          <div>
+            <span>Standard</span>
+            <strong>v{config.namingStandardVersion}</strong>
+          </div>
+        </div>
+
+        {config.namingStandardVersion === 4 ? (
+          <div className="project-profile-building-panel">
+            <div className="segmented-control project-profile-segmented">
+              <button
+                type="button"
+                className={buildingMode === "single" ? "active" : ""}
+                onClick={() => setBuildingMode("single")}
+              >
+                Jeden budynek
+              </button>
+              <button
+                type="button"
+                className={buildingMode === "multi" ? "active" : ""}
+                onClick={() => setBuildingMode("multi")}
+              >
+                Wiele budynków
+              </button>
+            </div>
+
+            {buildingMode === "multi" ? (
+              <label className="field project-profile-count-field">
+                <span>Liczba budynków</span>
+                <input
+                  type="number"
+                  min={2}
+                  max={9}
+                  value={buildingCount}
+                  onChange={(event) => {
+                    const nextValue = Number(event.target.value);
+                    if (Number.isInteger(nextValue)) {
+                      setBuildingCount(Math.min(9, Math.max(2, nextValue)));
+                    }
+                  }}
+                />
+              </label>
+            ) : null}
+
+            <div className="project-profile-building-preview" aria-label="Budynki w profilu">
+              {buildingCodes.map((code) => (
+                <span key={code}>{code}</span>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <p className="project-profile-muted-copy">
+            Standard v3 nie zawiera segmentu Budynek.
+          </p>
+        )}
+
+        <div className="modal-actions">
+          <button
+            type="button"
+            className="ghost-button"
+            onClick={workspace.handleCancelProjectProfileExport}
+            disabled={workspace.exportingProjectProfile}
+          >
+            Anuluj
+          </button>
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => void workspace.handleConfirmProjectProfileExport(options)}
+            disabled={workspace.exportingProjectProfile}
+          >
+            {workspace.exportingProjectProfile ? "Eksportowanie..." : "Eksportuj JSON"}
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}
 
 export function FilterView({ onDecodeSelected, workspace }: FilterViewProps) {
   const projectControls = (
@@ -56,6 +177,7 @@ export function FilterView({ onDecodeSelected, workspace }: FilterViewProps) {
           Przy pierwszym uruchomieniu wskaż folder <strong>ESP - Realizacje</strong>. Program zapamięta go na przyszłość.
         </div>
       ) : null}
+      <ProjectProfileExportModal workspace={workspace} />
 
       <main className="layout filter-workspace-layout">
         <div className="filter-sidebar-stack">
@@ -85,6 +207,7 @@ export function FilterView({ onDecodeSelected, workspace }: FilterViewProps) {
         </div>
 
         <ResultsTable
+          compactMode={workspace.compactMode}
           dateFilters={workspace.dateFilters}
           onClearSelection={workspace.clearSelectedFiles}
           onDecodeSelected={onDecodeSelected}
@@ -94,6 +217,7 @@ export function FilterView({ onDecodeSelected, workspace }: FilterViewProps) {
           onSetDateFilter={workspace.setDateFilter}
           onShowInFolder={(targetPath) => void fileFilterApi.showProjectItemInFolder(targetPath)}
           onToggleColumnVisibility={workspace.toggleColumnVisibility}
+          onToggleCompactMode={(compactMode) => void workspace.handleCompactModeToggle(compactMode)}
           onToggleSelectedOnly={workspace.toggleSelectedOnly}
           resultsCountLabel={workspace.resultsCountLabel}
           searchQuery={workspace.searchQuery}

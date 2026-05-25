@@ -3,7 +3,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { listProjects, markStatusConflicts } = require("./projects.cjs");
+const { getProjectNamingStandardVersion, listProjects, markStatusConflicts } = require("./projects.cjs");
 
 const STATUS_CONFLICT_REASON =
   "W folderze znajdują się dwa te same pliki o różnym statusie, np. S0 i S1";
@@ -35,12 +35,47 @@ test("lists only projects with EDT and PDF source folders", async () => {
   }
 });
 
+test("uses v3 when project naming standard JSON is missing or invalid", async () => {
+  const rootPath = await fs.mkdtemp(path.join(os.tmpdir(), "znajdek-project-standard-"));
+
+  try {
+    const projectPath = path.join(rootPath, "25145 Projekt", "4. Projektowanie");
+    await fs.mkdir(projectPath, { recursive: true });
+
+    assert.equal(await getProjectNamingStandardVersion(path.join(rootPath, "25145 Projekt")), 3);
+
+    await fs.writeFile(path.join(projectPath, "nazewnictwo.json"), "{ invalid", "utf8");
+    assert.equal(await getProjectNamingStandardVersion(path.join(rootPath, "25145 Projekt")), 3);
+  } finally {
+    await fs.rm(rootPath, { recursive: true, force: true });
+  }
+});
+
+test("reads v4 from project naming standard JSON", async () => {
+  const rootPath = await fs.mkdtemp(path.join(os.tmpdir(), "znajdek-project-standard-"));
+
+  try {
+    const projectPath = path.join(rootPath, "25145 Projekt", "4. Projektowanie");
+    await fs.mkdir(projectPath, { recursive: true });
+    await fs.writeFile(
+      path.join(projectPath, "nazewnictwo.json"),
+      JSON.stringify({ namingStandardVersion: 4 }),
+      "utf8",
+    );
+
+    assert.equal(await getProjectNamingStandardVersion(path.join(rootPath, "25145 Projekt")), 4);
+  } finally {
+    await fs.rm(rootPath, { recursive: true, force: true });
+  }
+});
+
 function buildFile(overrides) {
   const parsedSegments = {
     projectNumber: "25145",
     phase: "PW",
     disciplineCode: "AR",
     documentType: "PRO",
+    buildingCode: undefined,
     level: "P0",
     drawingNumber: "A01",
     revision: "R00",
@@ -48,16 +83,18 @@ function buildFile(overrides) {
     ...overrides.parsedSegments,
   };
 
-  const fileName = [
+  const fileNameSegments = [
     parsedSegments.projectNumber,
     parsedSegments.phase,
     parsedSegments.disciplineCode,
     parsedSegments.documentType,
+    ...(parsedSegments.buildingCode ? [parsedSegments.buildingCode] : []),
     parsedSegments.level,
     parsedSegments.drawingNumber,
     parsedSegments.revision,
     parsedSegments.status,
-  ].join("-") + (overrides.extension ?? ".pdf");
+  ];
+  const fileName = fileNameSegments.join("-") + (overrides.extension ?? ".pdf");
 
   return {
     id: overrides.id ?? fileName,
@@ -124,6 +161,20 @@ test("keeps files in different folders valid", () => {
       folderPath: "C:\\projects\\25145\\4. Projektowanie\\3. PDF\\2. Sanitarna",
       parsedSegments: { status: "S1" },
     }),
+  ];
+
+  markStatusConflicts(files);
+
+  assert.equal(files[0].isValid, true);
+  assert.equal(files[0].invalidReason, null);
+  assert.equal(files[1].isValid, true);
+  assert.equal(files[1].invalidReason, null);
+});
+
+test("keeps v4 files with different buildings valid", () => {
+  const files = [
+    buildFile({ id: "building-a", parsedSegments: { buildingCode: "A", status: "S0" } }),
+    buildFile({ id: "building-b", parsedSegments: { buildingCode: "B", status: "S1" } }),
   ];
 
   markStatusConflicts(files);

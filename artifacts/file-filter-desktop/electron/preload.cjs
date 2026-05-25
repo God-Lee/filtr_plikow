@@ -2,8 +2,17 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("fileFilterApi", {
   getSettings: () => ipcRenderer.invoke("settings:get"),
-  getNamingStandard: () => ipcRenderer.invoke("standard:get"),
-  saveNamingStandard: (values) => ipcRenderer.invoke("standard:save", values),
+  getNamingStandard: (versionKey) => ipcRenderer.invoke("standard:get", versionKey),
+  listNamingStandardVersions: () => ipcRenderer.invoke("standard:listVersions"),
+  saveNamingStandard: (values, versionKey) => ipcRenderer.invoke("standard:save", values, versionKey),
+  publishNamingStandard: (values, versionKey) => ipcRenderer.invoke("standard:publish", values, versionKey),
+  setNamingStandardAdminPassword: (password) => ipcRenderer.invoke("standard:setAdminPassword", password),
+  verifyNamingStandardAdminPassword: (password) => ipcRenderer.invoke("standard:verifyAdminPassword", password),
+  changeNamingStandardAdminPassword: (currentPassword, nextPassword) =>
+    ipcRenderer.invoke("standard:changeAdminPassword", currentPassword, nextPassword),
+  exportNamingStandardWorkbook: (versionKey) => ipcRenderer.invoke("standard:exportWorkbook", versionKey),
+  exportProjectProfile: (projectName, options) =>
+    ipcRenderer.invoke("projects:exportProfile", projectName, options),
   chooseProjectsRoot: () => ipcRenderer.invoke("settings:chooseRoot"),
   updateFavoriteProjects: (favoriteProjects) => ipcRenderer.invoke("settings:updateFavorites", favoriteProjects),
   updateCompactMode: (compactMode) => ipcRenderer.invoke("settings:updateCompactMode", compactMode),

@@ -1,7 +1,28 @@
-const { app } = require("electron");
+const { app, dialog } = require("electron");
+const { execFile } = require("node:child_process");
+const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { promisify } = require("node:util");
 const bundledNamingStandards = require("../../shared/naming-standards.json");
+
+const execFileAsync = promisify(execFile);
+
+const STANDARD_STORE_FILE_NAME = "znajdek-standards.json";
+const STANDARD_SHAREPOINT_RELATIVE_PATH = path.join(
+  "0. Foldery wzorcowe",
+  "Standard nazewnictwa",
+  STANDARD_STORE_FILE_NAME,
+);
+const STANDARD_VERSIONS = ["v3", "v4"];
+const DEFAULT_RUNTIME_VERSION = "v4";
+const DEFAULT_STANDARD_LABELS = {
+  v3: "v3.1",
+  v4: "v4.0",
+};
+const ADMIN_PASSWORD_ITERATIONS = 210000;
+const ADMIN_PASSWORD_KEY_LENGTH = 32;
+const ADMIN_PASSWORD_DIGEST = "sha256";
 
 const SECTION_KEYS = [
   "phases",
@@ -29,6 +50,15 @@ const SECTION_LABELS = {
   statuses: "Status",
 };
 
+const CHANGE_SEGMENT_LABELS = {
+  phases: "FAZA",
+  disciplines: "BRANŻA",
+  documentTypes: "TYP",
+  levels: "POZIOM",
+  revisions: "REWIZJA",
+  statuses: "STATUS",
+};
+
 const CODE_PATTERNS = {
   phases: /^[A-Z0-9]{2,4}$/,
   disciplines: /^[A-Z0-9]{2,4}$/,
@@ -42,8 +72,20 @@ function getNamingStandardPath() {
   return path.join(app.getPath("userData"), "naming-standard.json");
 }
 
+function getStandardStorePath() {
+  return path.join(app.getPath("userData"), STANDARD_STORE_FILE_NAME);
+}
+
+function getSharedStandardStorePath(projectsRoot) {
+  return projectsRoot ? path.join(projectsRoot, STANDARD_SHAREPOINT_RELATIVE_PATH) : "";
+}
+
 function getNamingStandardBackupsPath() {
   return path.join(app.getPath("userData"), "naming-standard-history");
+}
+
+function normalizeVersionKey(versionKey) {
+  return STANDARD_VERSIONS.includes(versionKey) ? versionKey : DEFAULT_RUNTIME_VERSION;
 }
 
 function normalizeLabel(label) {
@@ -59,6 +101,31 @@ function normalizeCode(code) {
     .toUpperCase();
 }
 
+function parseVersionLabel(versionLabel, fallbackVersionKey = DEFAULT_RUNTIME_VERSION) {
+  const fallbackMajor = fallbackVersionKey === "v3" ? 3 : 4;
+  const match = /^v?(\d+)\.(\d+)$/.exec(String(versionLabel ?? "").trim());
+  if (!match) {
+    return {
+      major: fallbackMajor,
+      minor: 0,
+      label: `${fallbackVersionKey}.0`,
+    };
+  }
+
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  return {
+    major,
+    minor,
+    label: `v${major}.${minor}`,
+  };
+}
+
+function bumpMinorVersionLabel(versionLabel, fallbackVersionKey) {
+  const parsed = parseVersionLabel(versionLabel, fallbackVersionKey);
+  return `v${parsed.major}.${parsed.minor + 1}`;
+}
+
 function sanitizeRevisionSection(value, fallback) {
   if (!value || typeof value !== "object") {
     return { ...fallback };
@@ -69,11 +136,7 @@ function sanitizeRevisionSection(value, fallback) {
     .map(([code, label]) => [normalizeCode(code), normalizeLabel(label)])
     .filter(([code, label]) => code && label && code !== "W0X");
 
-  if (entries.length === 0) {
-    return { ...fallback };
-  }
-
-  return Object.fromEntries(entries);
+  return entries.length > 0 ? Object.fromEntries(entries) : { ...fallback };
 }
 
 function sanitizeEditableSection(value, fallback) {
@@ -114,13 +177,9 @@ function sanitizeEditableSection(value, fallback) {
     })
     .filter(Boolean);
 
-  if (entries.length === 0) {
-    return Object.fromEntries(
-      Object.entries(fallback).map(([code, label]) => [code, { label, active: true }]),
-    );
-  }
-
-  return Object.fromEntries(entries);
+  return entries.length > 0
+    ? Object.fromEntries(entries)
+    : Object.fromEntries(Object.entries(fallback).map(([code, label]) => [code, { label, active: true }]));
 }
 
 function sanitizeNamingStandardData(value) {
@@ -133,6 +192,105 @@ function sanitizeNamingStandardData(value) {
     levels: sanitizeEditableSection(source.levels, bundledNamingStandards.levels),
     revisions: sanitizeRevisionSection(source.revisions, bundledNamingStandards.revisions),
     statuses: sanitizeEditableSection(source.statuses, bundledNamingStandards.statuses),
+  };
+}
+
+function getBundledNamingStandard() {
+  return sanitizeNamingStandardData(bundledNamingStandards);
+}
+
+function buildDefaultStore() {
+  const now = new Date().toISOString();
+  const bundledValues = getBundledNamingStandard();
+
+  return {
+    schemaVersion: 1,
+    publishedAt: now,
+    activeRuntimeVersion: DEFAULT_RUNTIME_VERSION,
+    adminPassword: null,
+    standards: {
+      v3: {
+        versionKey: "v3",
+        versionLabel: DEFAULT_STANDARD_LABELS.v3,
+        updatedAt: now,
+        values: bundledValues,
+      },
+      v4: {
+        versionKey: "v4",
+        versionLabel: DEFAULT_STANDARD_LABELS.v4,
+        updatedAt: now,
+        values: bundledValues,
+      },
+    },
+    changeLog: [],
+  };
+}
+
+function sanitizeStandardEntry(value, versionKey) {
+  const source = value && typeof value === "object" ? value : {};
+  return {
+    versionKey,
+    versionLabel: parseVersionLabel(source.versionLabel, versionKey).label,
+    updatedAt: typeof source.updatedAt === "string" ? source.updatedAt : new Date().toISOString(),
+    values: sanitizeNamingStandardData(source.values ?? source),
+  };
+}
+
+function sanitizeChangeLog(value) {
+  return Array.isArray(value)
+    ? value
+        .filter((entry) => entry && typeof entry === "object")
+        .map((entry, index) => ({
+          id: typeof entry.id === "string" && entry.id ? entry.id : `change-${index}`,
+          at: typeof entry.at === "string" ? entry.at : "",
+          versionKey: normalizeVersionKey(entry.versionKey),
+          versionLabel: typeof entry.versionLabel === "string" ? entry.versionLabel : "",
+          summary: typeof entry.summary === "string" ? entry.summary : "Zaktualizowano standard nazewnictwa",
+          details: Array.isArray(entry.details)
+            ? entry.details.filter((detail) => typeof detail === "string")
+            : [],
+        }))
+    : [];
+}
+
+function sanitizeAdminPassword(value) {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+
+  if (
+    typeof value.salt !== "string" ||
+    typeof value.hash !== "string" ||
+    value.salt.length === 0 ||
+    value.hash.length === 0
+  ) {
+    return null;
+  }
+
+  return {
+    salt: value.salt,
+    hash: value.hash,
+    iterations: Number.isInteger(value.iterations) ? value.iterations : ADMIN_PASSWORD_ITERATIONS,
+    keyLength: Number.isInteger(value.keyLength) ? value.keyLength : ADMIN_PASSWORD_KEY_LENGTH,
+    digest: typeof value.digest === "string" ? value.digest : ADMIN_PASSWORD_DIGEST,
+  };
+}
+
+function sanitizeStandardStore(value) {
+  const source = value && typeof value === "object" ? value : {};
+  const fallback = buildDefaultStore();
+  const standardsSource = source.standards && typeof source.standards === "object" ? source.standards : {};
+
+  return {
+    schemaVersion: 1,
+    publishedAt: typeof source.publishedAt === "string" ? source.publishedAt : fallback.publishedAt,
+    activeRuntimeVersion: normalizeVersionKey(source.activeRuntimeVersion),
+    adminPassword: sanitizeAdminPassword(source.adminPassword),
+    standards: {
+      v3: sanitizeStandardEntry(standardsSource.v3 ?? fallback.standards.v3, "v3"),
+      v4: sanitizeStandardEntry(standardsSource.v4 ?? source.values ?? source ?? fallback.standards.v4, "v4"),
+    },
+    changeLog: sanitizeChangeLog(source.changeLog),
   };
 }
 
@@ -155,37 +313,131 @@ function buildProjectedValues(value, mode) {
   };
 }
 
-function buildConfig(source, values, targetPath = "", backupsPath = "") {
-  const sanitizedValues = sanitizeNamingStandardData(values);
+function buildConfig({
+  source,
+  store,
+  versionKey,
+  targetPath = "",
+  sharedPath = "",
+  backupsPath = "",
+  lastReportPath = "",
+  syncMessage = "",
+}) {
+  const normalizedVersionKey = normalizeVersionKey(versionKey);
+  const standard = store.standards[normalizedVersionKey];
+  const sanitizedValues = sanitizeNamingStandardData(standard.values);
 
   return {
     path: targetPath,
+    sharedPath,
     backupsPath,
-    lastReportPath: "",
+    lastReportPath,
     source,
+    versionKey: normalizedVersionKey,
+    versionLabel: standard.versionLabel,
+    activeRuntimeVersion: store.activeRuntimeVersion,
+    adminPasswordConfigured: Boolean(store.adminPassword),
+    syncMessage,
     values: sanitizedValues,
     activeValues: buildProjectedValues(sanitizedValues, "active"),
     allValues: buildProjectedValues(sanitizedValues, "all"),
   };
 }
 
-function getBundledNamingStandard() {
-  return sanitizeNamingStandardData(bundledNamingStandards);
+async function readJsonFile(filePath) {
+  const raw = await fs.readFile(filePath, "utf8");
+  return JSON.parse(raw);
 }
 
-async function ensureNamingStandardFile() {
-  const targetPath = getNamingStandardPath();
-  const backupsPath = getNamingStandardBackupsPath();
-  await fs.mkdir(backupsPath, { recursive: true });
+async function writeJsonFile(filePath, value) {
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.writeFile(filePath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+}
 
+async function pathExists(filePath) {
   try {
-    await fs.access(targetPath);
+    await fs.access(filePath);
+    return true;
   } catch {
-    await fs.mkdir(path.dirname(targetPath), { recursive: true });
-    await fs.writeFile(targetPath, JSON.stringify(getBundledNamingStandard(), null, 2), "utf8");
+    return false;
+  }
+}
+
+function isSharedStoreNewer(sharedStore, localStore) {
+  const sharedTime = Date.parse(sharedStore.publishedAt ?? "");
+  const localTime = Date.parse(localStore.publishedAt ?? "");
+  if (!Number.isNaN(sharedTime) && !Number.isNaN(localTime) && sharedTime !== localTime) {
+    return sharedTime > localTime;
   }
 
-  return targetPath;
+  return sharedStore.publishedAt !== localStore.publishedAt;
+}
+
+async function migrateLegacyStandardFile(localStorePath) {
+  const legacyPath = getNamingStandardPath();
+  if (!(await pathExists(legacyPath))) {
+    return null;
+  }
+
+  try {
+    const legacyValues = sanitizeNamingStandardData(await readJsonFile(legacyPath));
+    const store = buildDefaultStore();
+    store.standards.v4.values = legacyValues;
+    store.standards.v4.versionLabel = DEFAULT_STANDARD_LABELS.v4;
+    await writeJsonFile(localStorePath, store);
+    return store;
+  } catch {
+    return null;
+  }
+}
+
+async function ensureStandardStore(projectsRoot = "") {
+  const localStorePath = getStandardStorePath();
+  const backupsPath = getNamingStandardBackupsPath();
+  const sharedPath = getSharedStandardStorePath(projectsRoot);
+  await fs.mkdir(backupsPath, { recursive: true });
+
+  let source = "userData";
+  let syncMessage = "";
+  let localStore = null;
+
+  if (await pathExists(localStorePath)) {
+    try {
+      localStore = sanitizeStandardStore(await readJsonFile(localStorePath));
+    } catch {
+      localStore = null;
+    }
+  }
+
+  if (!localStore) {
+    localStore = (await migrateLegacyStandardFile(localStorePath)) ?? buildDefaultStore();
+    await writeJsonFile(localStorePath, localStore);
+    source = "bundled";
+  }
+
+  if (sharedPath && (await pathExists(sharedPath))) {
+    try {
+      const sharedStore = sanitizeStandardStore(await readJsonFile(sharedPath));
+      if (isSharedStoreNewer(sharedStore, localStore)) {
+        localStore = sharedStore;
+        await writeJsonFile(localStorePath, localStore);
+        source = "sharePoint";
+        const runtimeStandard = localStore.standards[localStore.activeRuntimeVersion];
+        syncMessage = `Zaktualizowano standard nazewnictwa do ${runtimeStandard.versionLabel}.`;
+      }
+    } catch {
+      // Niedostępny albo chwilowo niespójny plik SharePoint nie blokuje pracy z cache.
+    }
+  }
+
+  return {
+    localStorePath,
+    sharedPath,
+    backupsPath,
+    source,
+    store: sanitizeStandardStore(localStore),
+    syncMessage,
+  };
 }
 
 function validateNamingStandardData(value) {
@@ -193,10 +445,7 @@ function validateNamingStandardData(value) {
 
   for (const sectionKey of SECTION_KEYS) {
     const section = value[sectionKey] ?? {};
-    const entries =
-      sectionKey === "revisions"
-        ? Object.entries(section)
-        : Object.entries(section);
+    const entries = Object.entries(section);
 
     if (
       EDITABLE_SECTION_KEYS.includes(sectionKey) &&
@@ -233,17 +482,6 @@ function validateNamingStandardData(value) {
   return errors;
 }
 
-function getBackupFileName() {
-  const now = new Date();
-  const timestamp = formatTimestampForFileName(now);
-
-  return `naming-standard-${timestamp}.json`;
-}
-
-function getReportFileName(timestamp) {
-  return `naming-standard-report-${timestamp}.txt`;
-}
-
 function formatTimestampForFileName(date) {
   return [
     date.getFullYear(),
@@ -258,19 +496,11 @@ function formatTimestampForFileName(date) {
   ].join("");
 }
 
-function formatTimestampForReport(date) {
-  return [
-    date.getFullYear(),
-    String(date.getMonth() + 1).padStart(2, "0"),
-    String(date.getDate()).padStart(2, "0"),
-  ].join("-") + ` ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}:${String(date.getSeconds()).padStart(2, "0")}`;
-}
-
-async function writeBackupSnapshot(currentRaw, timestamp) {
-  const backupsPath = getNamingStandardBackupsPath();
+async function writeBackupSnapshot(store, versionKey, timestamp) {
+  const backupsPath = path.join(getNamingStandardBackupsPath(), versionKey);
   await fs.mkdir(backupsPath, { recursive: true });
-  const backupPath = path.join(backupsPath, `naming-standard-${timestamp}.json`);
-  await fs.writeFile(backupPath, currentRaw, "utf8");
+  const backupPath = path.join(backupsPath, `znajdek-standards-${timestamp}.json`);
+  await fs.writeFile(backupPath, `${JSON.stringify(store, null, 2)}\n`, "utf8");
   return backupsPath;
 }
 
@@ -278,23 +508,27 @@ function stripCodePrefix(label) {
   return String(label ?? "").replace(/^[A-Z0-9]+\s*-\s*/, "").trim();
 }
 
-function pushDetail(sectionGroups, sectionKey, message) {
-  if (!sectionGroups.has(sectionKey)) {
-    sectionGroups.set(sectionKey, []);
+function describeChange(action, sectionKey) {
+  const segmentLabel = CHANGE_SEGMENT_LABELS[sectionKey] ?? SECTION_LABELS[sectionKey];
+  switch (action) {
+    case "added":
+      return `Dodano nowe kody w segmencie ${segmentLabel}`;
+    case "changed":
+      return `Zmieniono opisy w segmencie ${segmentLabel}`;
+    case "deactivated":
+      return `Dezaktywowano kody w segmencie ${segmentLabel}`;
+    case "restored":
+      return `Przywrócono kody w segmencie ${segmentLabel}`;
+    case "removed":
+      return `Usunięto kody w segmencie ${segmentLabel}`;
+    default:
+      return `Zaktualizowano segment ${segmentLabel}`;
   }
-
-  sectionGroups.get(sectionKey).push(message);
 }
 
-function buildChangeReport(previousValues, nextValues, targetPath, backupsPath, timestampDate) {
-  const summary = {
-    added: 0,
-    changed: 0,
-    deactivated: 0,
-    restored: 0,
-    removed: 0,
-  };
-  const sectionGroups = new Map();
+function buildChangeLogEntry(previousValues, nextValues, versionKey, versionLabel, timestampDate) {
+  const groupedSummaries = new Set();
+  const details = [];
 
   for (const sectionKey of SECTION_KEYS) {
     const previousSection = previousValues[sectionKey] ?? {};
@@ -309,17 +543,15 @@ function buildChangeReport(previousValues, nextValues, targetPath, backupsPath, 
         const nextLabel = nextSection[code];
 
         if (!previousLabel && nextLabel) {
-          summary.added += 1;
-          pushDetail(sectionGroups, sectionKey, `Dodano kod ${code}: ${stripCodePrefix(nextLabel)}.`);
+          groupedSummaries.add(describeChange("added", sectionKey));
+          details.push(`Dodano kod ${code} w segmencie ${SECTION_LABELS[sectionKey]}: ${stripCodePrefix(nextLabel)}.`);
         } else if (previousLabel && !nextLabel) {
-          summary.removed += 1;
-          pushDetail(sectionGroups, sectionKey, `Usunięto kod ${code}: ${stripCodePrefix(previousLabel)}.`);
+          groupedSummaries.add(describeChange("removed", sectionKey));
+          details.push(`Usunięto kod ${code} z segmentu ${SECTION_LABELS[sectionKey]}: ${stripCodePrefix(previousLabel)}.`);
         } else if (previousLabel && nextLabel && previousLabel !== nextLabel) {
-          summary.changed += 1;
-          pushDetail(
-            sectionGroups,
-            sectionKey,
-            `Zmieniono nazwę kodu ${code}: "${stripCodePrefix(previousLabel)}" -> "${stripCodePrefix(nextLabel)}".`,
+          groupedSummaries.add(describeChange("changed", sectionKey));
+          details.push(
+            `Zmieniono opis kodu ${code} w segmencie ${SECTION_LABELS[sectionKey]}: "${stripCodePrefix(previousLabel)}" -> "${stripCodePrefix(nextLabel)}".`,
           );
         }
 
@@ -330,18 +562,14 @@ function buildChangeReport(previousValues, nextValues, targetPath, backupsPath, 
       const nextEntry = nextSection[code];
 
       if (!previousEntry && nextEntry) {
-        summary.added += 1;
-        pushDetail(
-          sectionGroups,
-          sectionKey,
-          `Dodano kod ${code}: ${stripCodePrefix(nextEntry.label)}${nextEntry.active ? "." : " (nieaktywny)."}`,
-        );
+        groupedSummaries.add(describeChange("added", sectionKey));
+        details.push(`Dodano kod ${code} w segmencie ${SECTION_LABELS[sectionKey]}: ${stripCodePrefix(nextEntry.label)}.`);
         continue;
       }
 
       if (previousEntry && !nextEntry) {
-        summary.removed += 1;
-        pushDetail(sectionGroups, sectionKey, `Usunięto kod ${code}: ${stripCodePrefix(previousEntry.label)}.`);
+        groupedSummaries.add(describeChange("removed", sectionKey));
+        details.push(`Usunięto kod ${code} z segmentu ${SECTION_LABELS[sectionKey]}: ${stripCodePrefix(previousEntry.label)}.`);
         continue;
       }
 
@@ -350,74 +578,112 @@ function buildChangeReport(previousValues, nextValues, targetPath, backupsPath, 
       }
 
       if (previousEntry.label !== nextEntry.label) {
-        summary.changed += 1;
-        pushDetail(
-          sectionGroups,
-          sectionKey,
-          `Zmieniono nazwę kodu ${code}: "${stripCodePrefix(previousEntry.label)}" -> "${stripCodePrefix(nextEntry.label)}".`,
+        groupedSummaries.add(describeChange("changed", sectionKey));
+        details.push(
+          `Zmieniono opis kodu ${code} w segmencie ${SECTION_LABELS[sectionKey]}: "${stripCodePrefix(previousEntry.label)}" -> "${stripCodePrefix(nextEntry.label)}".`,
         );
       }
 
       if (previousEntry.active && !nextEntry.active) {
-        summary.deactivated += 1;
-        pushDetail(sectionGroups, sectionKey, `Dezaktywowano kod ${code}: ${stripCodePrefix(nextEntry.label)}.`);
+        groupedSummaries.add(describeChange("deactivated", sectionKey));
+        details.push(`Dezaktywowano kod ${code} w segmencie ${SECTION_LABELS[sectionKey]}: ${stripCodePrefix(nextEntry.label)}.`);
       } else if (!previousEntry.active && nextEntry.active) {
-        summary.restored += 1;
-        pushDetail(sectionGroups, sectionKey, `Przywrócono kod ${code}: ${stripCodePrefix(nextEntry.label)}.`);
+        groupedSummaries.add(describeChange("restored", sectionKey));
+        details.push(`Przywrócono kod ${code} w segmencie ${SECTION_LABELS[sectionKey]}: ${stripCodePrefix(nextEntry.label)}.`);
       }
     }
   }
 
-  const detailLines = Array.from(sectionGroups.entries()).flatMap(([sectionKey, messages]) => [
-    "",
-    `[${SECTION_LABELS[sectionKey]}]`,
-    ...messages.map((message) => `- ${message}`),
-  ]);
-
-  if (detailLines.length === 0) {
-    detailLines.push("", "[Zmiany]", "- Brak różnic do zapisania.");
+  if (details.length === 0) {
+    return null;
   }
 
-  return [
-    "Raport zmian standardu nazewnictwa",
-    `Data zapisu: ${formatTimestampForReport(timestampDate)}`,
-    `Plik standardu: ${targetPath}`,
-    `Folder historii: ${backupsPath}`,
-    "",
-    "Podsumowanie:",
-    `- Dodano: ${summary.added}`,
-    `- Zmieniono: ${summary.changed}`,
-    `- Dezaktywowano: ${summary.deactivated}`,
-    `- Przywrócono: ${summary.restored}`,
-    `- Usunięto: ${summary.removed}`,
-    ...detailLines,
-    "",
-  ].join("\n");
+  return {
+    id: `change-${formatTimestampForFileName(timestampDate)}`,
+    at: timestampDate.toISOString(),
+    versionKey,
+    versionLabel,
+    summary: Array.from(groupedSummaries).join("; "),
+    details,
+  };
 }
 
-async function writeChangeReport(reportContent, timestamp) {
-  const backupsPath = getNamingStandardBackupsPath();
-  await fs.mkdir(backupsPath, { recursive: true });
-  const reportPath = path.join(backupsPath, getReportFileName(timestamp));
-  await fs.writeFile(reportPath, reportContent, "utf8");
-  return reportPath;
+function hashPassword(password, salt = crypto.randomBytes(16).toString("hex")) {
+  const hash = crypto
+    .pbkdf2Sync(
+      String(password),
+      salt,
+      ADMIN_PASSWORD_ITERATIONS,
+      ADMIN_PASSWORD_KEY_LENGTH,
+      ADMIN_PASSWORD_DIGEST,
+    )
+    .toString("hex");
+
+  return {
+    salt,
+    hash,
+    iterations: ADMIN_PASSWORD_ITERATIONS,
+    keyLength: ADMIN_PASSWORD_KEY_LENGTH,
+    digest: ADMIN_PASSWORD_DIGEST,
+  };
 }
 
-async function loadNamingStandard() {
-  const targetPath = await ensureNamingStandardFile();
-  const backupsPath = getNamingStandardBackupsPath();
-
-  try {
-    const raw = await fs.readFile(targetPath, "utf8");
-    return buildConfig("userData", JSON.parse(raw), targetPath, backupsPath);
-  } catch {
-    return buildConfig("bundled", getBundledNamingStandard(), targetPath, backupsPath);
+function verifyPassword(password, adminPassword) {
+  if (!adminPassword) {
+    return false;
   }
+
+  const candidate = crypto
+    .pbkdf2Sync(
+      String(password),
+      adminPassword.salt,
+      adminPassword.iterations,
+      adminPassword.keyLength,
+      adminPassword.digest,
+    )
+    .toString("hex");
+
+  const candidateBuffer = Buffer.from(candidate, "hex");
+  const storedBuffer = Buffer.from(adminPassword.hash, "hex");
+  if (candidateBuffer.length !== storedBuffer.length) {
+    return false;
+  }
+
+  return crypto.timingSafeEqual(candidateBuffer, storedBuffer);
 }
 
-async function saveNamingStandard(nextValues) {
-  const targetPath = await ensureNamingStandardFile();
-  const backupsPath = getNamingStandardBackupsPath();
+async function loadNamingStandard(options = {}) {
+  const { store, localStorePath, sharedPath, backupsPath, source, syncMessage } = await ensureStandardStore(
+    options.projectsRoot,
+  );
+  const versionKey = normalizeVersionKey(options.versionKey ?? store.activeRuntimeVersion);
+
+  return buildConfig({
+    source,
+    store,
+    versionKey,
+    targetPath: localStorePath,
+    sharedPath,
+    backupsPath,
+    syncMessage,
+  });
+}
+
+async function listNamingStandardVersions(options = {}) {
+  const { store } = await ensureStandardStore(options.projectsRoot);
+
+  return {
+    activeRuntimeVersion: store.activeRuntimeVersion,
+    versions: STANDARD_VERSIONS.map((versionKey) => ({
+      key: versionKey,
+      label: store.standards[versionKey].versionLabel,
+    })),
+  };
+}
+
+async function saveNamingStandard(nextValues, options = {}) {
+  const versionKey = normalizeVersionKey(options.versionKey ?? DEFAULT_RUNTIME_VERSION);
+  const { store, localStorePath, sharedPath, backupsPath } = await ensureStandardStore(options.projectsRoot);
   const preparedValues = sanitizeNamingStandardData(nextValues);
   const validationErrors = validateNamingStandardData(preparedValues);
 
@@ -425,42 +691,212 @@ async function saveNamingStandard(nextValues) {
     throw new Error(validationErrors.join("\n"));
   }
 
-  const currentRaw = await fs.readFile(targetPath, "utf8");
   const timestampDate = new Date();
   const timestamp = formatTimestampForFileName(timestampDate);
-  let previousValues = getBundledNamingStandard();
+  await writeBackupSnapshot(store, versionKey, timestamp);
 
-  try {
-    previousValues = sanitizeNamingStandardData(JSON.parse(currentRaw));
-  } catch {
-    previousValues = getBundledNamingStandard();
+  store.standards[versionKey] = {
+    ...store.standards[versionKey],
+    updatedAt: timestampDate.toISOString(),
+    values: preparedValues,
+  };
+
+  await writeJsonFile(localStorePath, store);
+
+  return buildConfig({
+    source: "userData",
+    store,
+    versionKey,
+    targetPath: localStorePath,
+    sharedPath,
+    backupsPath,
+  });
+}
+
+async function publishNamingStandard(nextValues, options = {}) {
+  const versionKey = normalizeVersionKey(options.versionKey ?? DEFAULT_RUNTIME_VERSION);
+  const { store, localStorePath, sharedPath, backupsPath } = await ensureStandardStore(options.projectsRoot);
+  if (!sharedPath) {
+    throw new Error("Najpierw wybierz folder ESP - Realizacje, żeby opublikować standard na SharePoint.");
   }
 
-  const reportContent = buildChangeReport(previousValues, preparedValues, targetPath, backupsPath, timestampDate);
-  await writeBackupSnapshot(currentRaw, timestamp);
+  const preparedValues = sanitizeNamingStandardData(nextValues);
+  const validationErrors = validateNamingStandardData(preparedValues);
+  if (validationErrors.length > 0) {
+    throw new Error(validationErrors.join("\n"));
+  }
+
+  const timestampDate = new Date();
+  const timestamp = formatTimestampForFileName(timestampDate);
+  await writeBackupSnapshot(store, versionKey, timestamp);
+
+  const previousValues = sanitizeNamingStandardData(store.standards[versionKey].values);
+  const nextVersionLabel = bumpMinorVersionLabel(store.standards[versionKey].versionLabel, versionKey);
+  const changeLogEntry = buildChangeLogEntry(previousValues, preparedValues, versionKey, nextVersionLabel, timestampDate);
+
+  store.publishedAt = timestampDate.toISOString();
+  store.activeRuntimeVersion = versionKey;
+  store.standards[versionKey] = {
+    versionKey,
+    versionLabel: nextVersionLabel,
+    updatedAt: timestampDate.toISOString(),
+    values: preparedValues,
+  };
+
+  if (changeLogEntry) {
+    store.changeLog = [changeLogEntry, ...store.changeLog];
+  }
+
+  await writeJsonFile(localStorePath, store);
+  const tempSharedPath = `${sharedPath}.${process.pid}.${Date.now()}.tmp`;
+  await writeJsonFile(tempSharedPath, store);
+  await fs.rename(tempSharedPath, sharedPath);
+
+  return buildConfig({
+    source: "sharePoint",
+    store,
+    versionKey,
+    targetPath: localStorePath,
+    sharedPath,
+    backupsPath,
+    syncMessage: `Opublikowano standard ${nextVersionLabel}.`,
+  });
+}
+
+async function setNamingStandardAdminPassword(password, options = {}) {
+  if (typeof password !== "string" || password.trim().length < 4) {
+    throw new Error("Hasło administratora musi mieć co najmniej 4 znaki.");
+  }
+
+  const { store, localStorePath, sharedPath } = await ensureStandardStore(options.projectsRoot);
+  if (store.adminPassword) {
+    throw new Error("Hasło administratora jest już ustawione.");
+  }
+
+  store.adminPassword = hashPassword(password);
+  store.publishedAt = new Date().toISOString();
+  await writeJsonFile(localStorePath, store);
+  if (sharedPath) {
+    await writeJsonFile(sharedPath, store);
+  }
+
+  return { configured: true };
+}
+
+async function verifyNamingStandardAdminPassword(password, options = {}) {
+  const { store } = await ensureStandardStore(options.projectsRoot);
+  if (!store.adminPassword) {
+    return { configured: false };
+  }
+
+  if (!verifyPassword(password, store.adminPassword)) {
+    throw new Error("Nieprawidłowe hasło administratora.");
+  }
+
+  return { configured: true };
+}
+
+async function changeNamingStandardAdminPassword(currentPassword, nextPassword, options = {}) {
+  if (typeof nextPassword !== "string" || nextPassword.trim().length < 4) {
+    throw new Error("Nowe hasło administratora musi mieć co najmniej 4 znaki.");
+  }
+
+  const { store, localStorePath, sharedPath } = await ensureStandardStore(options.projectsRoot);
+  if (store.adminPassword && !verifyPassword(currentPassword, store.adminPassword)) {
+    throw new Error("Nieprawidłowe obecne hasło administratora.");
+  }
+
+  store.adminPassword = hashPassword(nextPassword);
+  store.publishedAt = new Date().toISOString();
+  await writeJsonFile(localStorePath, store);
+  if (sharedPath) {
+    await writeJsonFile(sharedPath, store);
+  }
+
+  return { configured: true };
+}
+
+async function chooseWorkbookOutputPath(versionLabel) {
+  const selected = await dialog.showSaveDialog({
+    title: "Gdzie zapisać standard nazewnictwa?",
+    defaultPath: `Standard nazewnictwa ${versionLabel}.xlsx`,
+    filters: [{ name: "Excel", extensions: ["xlsx"] }],
+  });
+
+  if (selected.canceled || !selected.filePath) {
+    return null;
+  }
+
+  return selected.filePath;
+}
+
+async function exportNamingStandardWorkbook(options = {}) {
+  const versionKey = normalizeVersionKey(options.versionKey ?? DEFAULT_RUNTIME_VERSION);
+  const { store } = await ensureStandardStore(options.projectsRoot);
+  const standard = store.standards[versionKey];
+  const outputPath = await chooseWorkbookOutputPath(standard.versionLabel);
+  if (!outputPath) {
+    return { saved: false, workbookPath: null };
+  }
+
+  const tempDataPath = path.join(app.getPath("temp"), `znajdek-standard-export-${Date.now()}.json`);
+  const scriptPath = path.join(__dirname, "..", "..", "scripts", "export-naming-standard-workbook.ps1");
+  await fs.writeFile(
+    tempDataPath,
+    JSON.stringify(
+      {
+        versionKey,
+        standard,
+        changeLog: store.changeLog,
+      },
+      null,
+      2,
+    ),
+    "utf8",
+  );
 
   try {
-    await fs.writeFile(targetPath, JSON.stringify(preparedValues, null, 2), "utf8");
-    const reportPath = await writeChangeReport(reportContent, timestamp);
-    return {
-      ...buildConfig("userData", preparedValues, targetPath, backupsPath),
-      lastReportPath: reportPath,
-    };
-  } catch (error) {
-    await fs.writeFile(targetPath, currentRaw, "utf8").catch(() => undefined);
-    throw error;
+    await execFileAsync("powershell.exe", [
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      scriptPath,
+      "-OutputPath",
+      outputPath,
+      "-DataPath",
+      tempDataPath,
+    ]);
+  } finally {
+    await fs.rm(tempDataPath, { force: true });
   }
+
+  return { saved: true, workbookPath: outputPath };
+}
+
+async function ensureNamingStandardFile() {
+  const { localStorePath } = await ensureStandardStore();
+  return localStorePath;
 }
 
 module.exports = {
   EDITABLE_SECTION_KEYS,
   SECTION_KEYS,
   buildProjectedValues,
+  changeNamingStandardAdminPassword,
   ensureNamingStandardFile,
+  exportNamingStandardWorkbook,
   getBundledNamingStandard,
   getNamingStandardBackupsPath,
   getNamingStandardPath,
+  getSharedStandardStorePath,
+  getStandardStorePath,
+  listNamingStandardVersions,
   loadNamingStandard,
+  publishNamingStandard,
   saveNamingStandard,
   sanitizeNamingStandardData,
+  sanitizeStandardStore,
+  setNamingStandardAdminPassword,
+  verifyNamingStandardAdminPassword,
 };

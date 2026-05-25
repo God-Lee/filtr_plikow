@@ -1,8 +1,13 @@
 import { Suspense, lazy, useEffect, useState } from "react";
 import type { DecodeSourceFile } from "./app/types";
 import type { AppView } from "./app/types";
+import { fileFilterApi } from "./app/api";
 import znajdekLogo from "./assets/znajdek-logo.png";
-import { loadRuntimeNamingStandard, useNamingStandardVersion } from "./app/standard-config";
+import {
+  getNamingStandardConfigSnapshot,
+  loadRuntimeNamingStandard,
+  useNamingStandardVersion,
+} from "./app/standard-config";
 import {
   DecodingHeroMenu,
   FilterHeroMenu,
@@ -111,7 +116,8 @@ function EkoinbudLogo() {
 }
 
 function AppReady() {
-  useNamingStandardVersion();
+  const namingStandardVersion = useNamingStandardVersion();
+  const namingStandardConfig = getNamingStandardConfigSnapshot();
   const [activeView, setActiveView] = useState<AppView>("filter");
   const [decodeSeedFiles, setDecodeSeedFiles] = useState<DecodeSourceFile[]>([]);
   const [decodeSeedToken, setDecodeSeedToken] = useState(0);
@@ -119,6 +125,9 @@ function AppReady() {
   const [refreshDecodingDictionaryToken, setRefreshDecodingDictionaryToken] = useState(0);
   const [openDecodingTemplateManagerToken, setOpenDecodingTemplateManagerToken] = useState(0);
   const [standardAdminMode, setStandardAdminMode] = useState(false);
+  const [standardNotice, setStandardNotice] = useState<string | null>(
+    namingStandardConfig.syncMessage || null,
+  );
   const workspace = useFilterWorkspace();
   const favoriteProjectsCount = workspace.visibleFavoriteProjects.length;
   const favoriteLayoutClass = `favorite-count-${Math.min(favoriteProjectsCount, 10)}`;
@@ -128,6 +137,78 @@ function AppReady() {
     setDecodeSeedToken((current) => current + 1);
     setActiveView("decoding");
   }
+
+  useEffect(() => {
+    const currentConfig = getNamingStandardConfigSnapshot();
+    if (!currentConfig.syncMessage) {
+      return;
+    }
+
+    setStandardNotice(currentConfig.syncMessage);
+    const timeoutId = window.setTimeout(() => setStandardNotice(null), 7000);
+    return () => window.clearTimeout(timeoutId);
+  }, [namingStandardVersion]);
+
+  async function handleToggleStandardAdminMode() {
+    if (standardAdminMode) {
+      setStandardAdminMode(false);
+      return;
+    }
+
+    try {
+      if (!fileFilterApi) {
+        window.alert("API aplikacji jest niedostępne w tym trybie uruchomienia.");
+        return;
+      }
+
+      const config = await fileFilterApi.getNamingStandard();
+      if (!config.adminPasswordConfigured) {
+        const password = window.prompt("Ustaw hasło administratora standardu:");
+        if (!password) {
+          return;
+        }
+
+        await fileFilterApi.setNamingStandardAdminPassword(password);
+        setStandardAdminMode(true);
+        return;
+      }
+
+      const password = window.prompt("Podaj hasło administratora:");
+      if (!password) {
+        return;
+      }
+
+      await fileFilterApi.verifyNamingStandardAdminPassword(password);
+      setStandardAdminMode(true);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Nie udało się włączyć trybu administratora.");
+    }
+  }
+
+  async function handleChangeStandardAdminPassword() {
+    const currentPassword = window.prompt("Podaj obecne hasło administratora:");
+    if (currentPassword === null) {
+      return;
+    }
+
+    const nextPassword = window.prompt("Podaj nowe hasło administratora:");
+    if (!nextPassword) {
+      return;
+    }
+
+    try {
+      if (!fileFilterApi) {
+        window.alert("API aplikacji jest niedostępne w tym trybie uruchomienia.");
+        return;
+      }
+
+      await fileFilterApi.changeNamingStandardAdminPassword(currentPassword, nextPassword);
+      window.alert("Hasło administratora zostało zmienione.");
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Nie udało się zmienić hasła administratora.");
+    }
+  }
+
 
   const hasHeroMenu = activeView !== "naming";
 
@@ -141,11 +222,14 @@ function AppReady() {
                 {activeView === "filter" ? (
                   <FilterHeroMenu
                     canExportReport={Boolean(workspace.scanResult && (workspace.scanResult.invalidCount ?? 0) > 0 && !workspace.exportingInvalidReport)}
+                    canExportProjectProfile={Boolean(workspace.selectedProject && !workspace.exportingProjectProfile)}
                     exportLabel={workspace.exportingInvalidReport ? "Eksportowanie raportu..." : "Raport plików"}
-                    compactMode={workspace.compactMode}
+                    exportProjectProfileLabel={
+                      workspace.exportingProjectProfile ? "Eksportowanie profilu..." : "Profil JSON dla Plikonazywacza"
+                    }
                     onChooseRoot={() => void workspace.handleChooseRoot()}
                     onExportReport={() => void workspace.handleExportInvalidFilesReport()}
-                    onToggleCompactMode={() => void workspace.handleCompactModeToggle(!workspace.compactMode)}
+                    onExportProjectProfile={() => void workspace.handleExportProjectProfile()}
                   />
                 ) : activeView === "decoding" ? (
                   <DecodingHeroMenu
@@ -157,7 +241,8 @@ function AppReady() {
                 ) : activeView === "standard" ? (
                   <StandardHeroMenu
                     isAdminMode={standardAdminMode}
-                    onToggleAdminMode={() => setStandardAdminMode((current) => !current)}
+                    onChangeAdminPassword={() => void handleChangeStandardAdminPassword()}
+                    onToggleAdminMode={() => void handleToggleStandardAdminMode()}
                   />
                 ) : null}
               </div>
@@ -215,6 +300,11 @@ function AppReady() {
       </header>
 
       <div className={`app-content-scroll ${activeView === "filter" ? "filter-view-scroll" : ""}`}>
+        {standardNotice ? (
+          <div className="standard-sync-notice" role="status">
+            {standardNotice}
+          </div>
+        ) : null}
         {activeView === "filter" ? (
           <FilterView
             workspace={workspace}
@@ -255,6 +345,7 @@ function AppReady() {
           </Suspense>
         )}
       </div>
+      <div className="standard-runtime-version-badge">{namingStandardConfig.versionLabel}</div>
     </div>
   );
 }

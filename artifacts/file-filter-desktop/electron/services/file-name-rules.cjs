@@ -1,40 +1,52 @@
 const path = require("node:path");
 
-const SEGMENT_RULES = [
-  /^\d{5}$/,
-  /^[A-Z0-9]{2,4}$/,
-  /^[A-Z0-9]{1,4}$/,
-  /^[A-Z0-9]{2,5}$/,
-  /^[A-Z0-9]{1,4}$/,
-  /^[A-Z]\d{2}$/,
-  /^[A-Z][A-Z0-9]{2,3}$/,
-  /^[A-Z][A-Z0-9]{1,3}$/,
-];
-
-const SEGMENT_KEYS = [
-  "projectNumber",
-  "phase",
-  "disciplineCode",
-  "documentType",
-  "level",
-  "drawingNumber",
-  "revision",
-  "status",
-];
+const SEGMENT_SCHEMAS = {
+  v3: [
+    ["projectNumber", /^\d{5}$/],
+    ["phase", /^[A-Z0-9]{2,4}$/],
+    ["disciplineCode", /^[A-Z0-9]{1,4}$/],
+    ["documentType", /^[A-Z0-9]{2,5}$/],
+    ["level", /^[A-Z0-9]{1,4}$/],
+    ["drawingNumber", /^[A-Z]\d{2}$/],
+    ["revision", /^[A-Z][A-Z0-9]{2,3}$/],
+    ["status", /^[A-Z][A-Z0-9]{1,3}$/],
+  ],
+  v4: [
+    ["projectNumber", /^\d{5}$/],
+    ["phase", /^[A-Z0-9]{2,4}$/],
+    ["disciplineCode", /^[A-Z0-9]{1,4}$/],
+    ["documentType", /^[A-Z0-9]{2,5}$/],
+    ["buildingCode", /^(?:[A-I]|X)$/],
+    ["level", /^[A-Z0-9]{1,4}$/],
+    ["drawingNumber", /^[A-Z]\d{2}$/],
+    ["revision", /^[A-Z][A-Z0-9]{2,3}$/],
+    ["status", /^[A-Z][A-Z0-9]{1,3}$/],
+  ],
+};
 
 const SEGMENT_DISPLAY_NAMES = {
   projectNumber: "Numer projektu",
   phase: "Faza",
   disciplineCode: "Branża",
   documentType: "Typ",
+  buildingCode: "Budynek",
   level: "Poziom",
   drawingNumber: "Numer",
   revision: "Rewizja",
   status: "Status",
 };
 
-function buildAllowedSegmentValues(namingStandards) {
+function normalizeVersionKey(versionKey) {
+  return versionKey === "v4" || versionKey === 4 ? "v4" : "v3";
+}
+
+function getSegmentSchema(versionKey) {
+  return SEGMENT_SCHEMAS[normalizeVersionKey(versionKey)];
+}
+
+function buildAllowedSegmentValues(namingStandards, versionKey = "v3") {
   return {
+    versionKey: normalizeVersionKey(versionKey),
     phase: new Set(Object.keys(namingStandards.phases)),
     disciplineCode: new Set(Object.keys(namingStandards.disciplines)),
     documentType: new Set(Object.keys(namingStandards.documentTypes)),
@@ -58,9 +70,9 @@ function isRevisionCodeValid(revision) {
   return /^R\d{2}$/.test(revision ?? "") || (/^W\d{2}$/.test(revision ?? "") && revision !== "W00");
 }
 
-function buildParsedSegments(segments, invalidSegmentKey) {
+function buildParsedSegments(segments, schema, invalidSegmentKey) {
   return Object.fromEntries(
-    SEGMENT_KEYS.map((key, index) => [key, key === invalidSegmentKey ? null : (segments[index] ?? null)]),
+    schema.map(([key], index) => [key, key === invalidSegmentKey ? null : (segments[index] ?? null)]),
   );
 }
 
@@ -74,12 +86,13 @@ function parseFileName(filename, projectNumber, allowedSegmentValues) {
   const extension = path.extname(filename);
   const baseName = path.basename(filename, extension);
   const segments = baseName.split("-").map((segment) => segment.trim());
-  const parsedSegments = buildParsedSegments(segments);
+  const schema = getSegmentSchema(allowedSegmentValues.versionKey);
+  const parsedSegments = buildParsedSegments(segments, schema);
 
-  if (segments.length !== SEGMENT_RULES.length) {
+  if (segments.length !== schema.length) {
     return {
       isValid: false,
-      invalidReason: `Oczekiwano ${SEGMENT_RULES.length} segmentów oddzielonych '-'`,
+      invalidReason: `Oczekiwano ${schema.length} segmentów oddzielonych '-'`,
       baseName,
       extension,
       rawSegments: segments,
@@ -89,10 +102,10 @@ function parseFileName(filename, projectNumber, allowedSegmentValues) {
 
   const segmentIssues = new Map();
 
-  for (let index = 0; index < SEGMENT_RULES.length; index += 1) {
+  for (let index = 0; index < schema.length; index += 1) {
+    const [segmentKey, segmentRule] = schema[index];
     const value = segments[index]?.trim() ?? "";
-    if (!value || !SEGMENT_RULES[index].test(value)) {
-      const segmentKey = SEGMENT_KEYS[index];
+    if (!value || !segmentRule.test(value)) {
       segmentIssues.set(segmentKey, "ma nieprawidłowy format");
     }
   }
@@ -102,6 +115,10 @@ function parseFileName(filename, projectNumber, allowedSegmentValues) {
   }
 
   for (const [segmentKey, allowedValues] of Object.entries(allowedSegmentValues)) {
+    if (!(allowedValues instanceof Set)) {
+      continue;
+    }
+
     if (segmentIssues.has(segmentKey)) {
       continue;
     }
@@ -131,7 +148,7 @@ function parseFileName(filename, projectNumber, allowedSegmentValues) {
       baseName,
       extension,
       rawSegments: segments,
-      parsedSegments: buildParsedSegments(segments, segmentKey),
+      parsedSegments: buildParsedSegments(segments, schema, segmentKey),
     };
   }
 
@@ -158,6 +175,7 @@ function parseFileName(filename, projectNumber, allowedSegmentValues) {
 
 module.exports = {
   buildAllowedSegmentValues,
+  getSegmentSchema,
   isRevisionCodeValid,
   parseFileName,
 };

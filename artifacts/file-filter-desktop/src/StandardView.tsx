@@ -2,20 +2,25 @@ import { Fragment, useDeferredValue, useEffect, useMemo, useState, type CSSPrope
 import { fileFilterApi } from "./app/api";
 import {
   getNamingStandardConfigSnapshot,
-  saveRuntimeNamingStandard,
+  setNamingStandardConfig,
   useNamingStandardVersion,
 } from "./app/standard-config";
-import type { NamingOption, NamingStandardEntry, NamingStandardsData, NoticeTone } from "./app/types";
+import type {
+  NamingOption,
+  NamingStandardConfig,
+  NamingStandardEntry,
+  NamingStandardVersionKey,
+  NamingStandardsData,
+  NoticeTone,
+} from "./app/types";
 import { matchesSearchToken, tokenizeText } from "./app/utils/text";
 import {
-  buildRevisionOptions,
-  DISCIPLINE_OPTIONS,
-  DOCUMENT_TYPE_OPTIONS,
+  buildOptions,
+  DOCUMENT_TYPE_ALIASES,
   findOptionByCode,
   formatPolishCount,
-  LEVEL_OPTIONS,
-  PHASE_OPTIONS,
-  STATUS_OPTIONS,
+  LEVEL_ALIASES,
+  PHASE_ALIASES,
 } from "./features/naming/domain";
 
 type CodeSectionKey =
@@ -31,6 +36,7 @@ type InstructionKey =
   | "phase"
   | "discipline"
   | "documentType"
+  | "building"
   | "level"
   | "drawingNumber"
   | "revision"
@@ -88,6 +94,23 @@ type PendingStatusChange = {
   rowId: string;
   nextActive: boolean;
 };
+
+type StandardOptionGalleryItem =
+  | {
+      kind: "option";
+      option: NamingOption;
+    }
+  | {
+      kind: "overflow";
+      id: string;
+    };
+
+type StandardOptionGroup = {
+  id: string;
+  items: StandardOptionGalleryItem[];
+};
+
+const STANDARD_OPTION_ROW_SIZE = 4;
 
 const SECTION_META: Record<CodeSectionKey, StandardSectionMeta> = {
   phases: {
@@ -193,6 +216,11 @@ const GUIDE_ACCENTS: Record<InstructionKey, { color: string; soft: string; line:
     soft: "rgba(34, 138, 45, 0.11)",
     line: "rgba(34, 138, 45, 0.34)",
   },
+  building: {
+    color: "#8a6f20",
+    soft: "rgba(138, 111, 32, 0.1)",
+    line: "rgba(138, 111, 32, 0.34)",
+  },
   level: {
     color: "#2d84f1",
     soft: "rgba(45, 132, 241, 0.1)",
@@ -219,16 +247,169 @@ function getPreferredCode(options: NamingOption[], preferredCode: string) {
   return findOptionByCode(options, preferredCode)?.code ?? options[0]?.code ?? "";
 }
 
-function buildSectionOptions(): Record<CodeSectionKey, NamingOption[]> {
-  const revisionGuideOptions = buildRevisionOptions();
+function toOptionItems(options: NamingOption[]): StandardOptionGalleryItem[] {
+  return options.map((option) => ({
+    kind: "option",
+    option,
+  }));
+}
 
+function chunkGalleryItems(items: StandardOptionGalleryItem[], groupId: string): StandardOptionGroup[] {
+  const groups: StandardOptionGroup[] = [];
+
+  for (let index = 0; index < items.length; index += STANDARD_OPTION_ROW_SIZE) {
+    groups.push({
+      id: `${groupId}-${groups.length}`,
+      items: items.slice(index, index + STANDARD_OPTION_ROW_SIZE),
+    });
+  }
+
+  return groups;
+}
+
+function chunkOptions(options: NamingOption[], groupId: string): StandardOptionGroup[] {
+  return chunkGalleryItems(toOptionItems(options), groupId);
+}
+
+function groupOptionsByFirstLetter(options: NamingOption[], groupId: string): StandardOptionGroup[] {
+  const grouped = new Map<string, NamingOption[]>();
+
+  for (const option of options) {
+    const letter = option.code.charAt(0) || "#";
+    grouped.set(letter, [...(grouped.get(letter) ?? []), option]);
+  }
+
+  return [...grouped.entries()].flatMap(([letter, letterOptions]) =>
+    chunkOptions(letterOptions, `${groupId}-${letter}`),
+  );
+}
+
+function pickOptionsByCodes(options: NamingOption[], codes: string[]) {
+  return codes
+    .map((code) => findOptionByCode(options, code))
+    .filter((option): option is NamingOption => Boolean(option));
+}
+
+function getOptionsOutsideCodes(options: NamingOption[], codes: string[]) {
+  const codeSet = new Set(codes);
+  return options.filter((option) => !codeSet.has(option.code));
+}
+
+function buildStandardOptionGroups(
+  sectionKey: CodeSectionKey,
+  options: NamingOption[],
+  isSearchMode: boolean,
+): StandardOptionGroup[] {
+  if (isSearchMode) {
+    return chunkOptions(options, "search");
+  }
+
+  if (sectionKey === "phases") {
+    const projectOptions = options.filter((option) => option.code.startsWith("P"));
+    const otherOptions = options.filter((option) => !option.code.startsWith("P"));
+
+    return [
+      ...chunkOptions(projectOptions, "phase-projects"),
+      ...chunkOptions(otherOptions, "phase-other"),
+    ];
+  }
+
+  if (sectionKey === "disciplines" || sectionKey === "documentTypes") {
+    return groupOptionsByFirstLetter(options, sectionKey);
+  }
+
+  if (sectionKey === "levels") {
+    const knownLevelCodes = new Set<string>();
+    const mainLevels = pickOptionsByCodes(options, ["P0", "P1", "P2", "P3"]);
+    mainLevels.forEach((option) => knownLevelCodes.add(option.code));
+    const roofAndMezzanines = [
+      ...pickOptionsByCodes(options, ["D0"]),
+      ...options.filter((option) => option.code.startsWith("M")),
+    ];
+    roofAndMezzanines.forEach((option) => knownLevelCodes.add(option.code));
+    const undergroundLevels = options.filter((option) => option.code.startsWith("B"));
+    undergroundLevels.forEach((option) => knownLevelCodes.add(option.code));
+    const generalLevel = pickOptionsByCodes(options, ["XX"]);
+    generalLevel.forEach((option) => knownLevelCodes.add(option.code));
+    const otherLevels = options.filter((option) => !knownLevelCodes.has(option.code));
+
+    return [
+      ...chunkOptions(mainLevels, "level-main"),
+      ...chunkOptions(roofAndMezzanines, "level-roof"),
+      ...chunkOptions(undergroundLevels, "level-underground"),
+      ...chunkOptions(generalLevel, "level-general"),
+      ...chunkOptions(otherLevels, "level-other"),
+    ];
+  }
+
+  if (sectionKey === "revisions") {
+    return [
+      {
+        id: "revision-r",
+        items: [
+          ...toOptionItems(pickOptionsByCodes(options, ["R00", "R01", "R02"])),
+          { kind: "overflow", id: "revision-r-more" },
+        ],
+      },
+      {
+        id: "revision-w",
+        items: [
+          ...toOptionItems(pickOptionsByCodes(options, ["W01", "W02", "W03"])),
+          { kind: "overflow", id: "revision-w-more" },
+        ],
+      },
+    ];
+  }
+
+  if (sectionKey === "statuses") {
+    const standardStatusCodes = options
+      .filter((option) => option.code.startsWith("S") || option.code.startsWith("A"))
+      .map((option) => option.code);
+
+    return [
+      ...chunkOptions(options.filter((option) => option.code.startsWith("S")), "status-s"),
+      ...chunkOptions(options.filter((option) => option.code.startsWith("A")), "status-a"),
+      ...chunkOptions(getOptionsOutsideCodes(options, standardStatusCodes), "status-other"),
+    ];
+  }
+
+  return chunkOptions(options, sectionKey);
+}
+
+function buildRevisionOptionsForValues(values: NamingStandardConfig["activeValues"]): NamingOption[] {
+  const options: NamingOption[] = [];
+
+  for (let index = 0; index <= 99; index += 1) {
+    const code = `R${String(index).padStart(2, "0")}`;
+    const label = values.revisions[code] ?? code;
+    options.push({
+      code,
+      label,
+      searchTerms: [code, label],
+    });
+  }
+
+  for (let index = 1; index <= 99; index += 1) {
+    const code = `W${String(index).padStart(2, "0")}`;
+    const label = values.revisions[code] ?? code;
+    options.push({
+      code,
+      label,
+      searchTerms: [code, label],
+    });
+  }
+
+  return options;
+}
+
+function buildSectionOptions(config: NamingStandardConfig): Record<CodeSectionKey, NamingOption[]> {
   return {
-    phases: PHASE_OPTIONS,
-    disciplines: DISCIPLINE_OPTIONS,
-    documentTypes: DOCUMENT_TYPE_OPTIONS,
-    levels: LEVEL_OPTIONS,
-    revisions: revisionGuideOptions,
-    statuses: STATUS_OPTIONS,
+    phases: buildOptions(config.activeValues.phases, PHASE_ALIASES),
+    disciplines: buildOptions(config.activeValues.disciplines),
+    documentTypes: buildOptions(config.activeValues.documentTypes, DOCUMENT_TYPE_ALIASES),
+    levels: buildOptions(config.activeValues.levels, LEVEL_ALIASES),
+    revisions: buildRevisionOptionsForValues(config.activeValues),
+    statuses: buildOptions(config.activeValues.statuses),
   };
 }
 
@@ -300,8 +481,11 @@ function getAccentStyle(key: InstructionKey): CSSProperties {
   };
 }
 
-function buildGuideSegments(selection: ExampleSelectionMap): SegmentGuideItem[] {
-  return [
+function buildGuideSegments(
+  selection: ExampleSelectionMap,
+  versionKey: NamingStandardVersionKey,
+): SegmentGuideItem[] {
+  const baseSegments: SegmentGuideItem[] = [
     {
       key: "projectNumber",
       title: "Numer projektu",
@@ -329,6 +513,19 @@ function buildGuideSegments(selection: ExampleSelectionMap): SegmentGuideItem[] 
       description: "Detal, rzut, mapa, przekrój, zestawienie itd.",
       sectionKey: "documentTypes",
     },
+  ];
+
+  if (versionKey === "v4") {
+    baseSegments.push({
+      key: "building",
+      title: "Budynek",
+      value: "A",
+      description: "Oznaczenie budynku: A-I zgodnie z wytycznymi Architekta, albo X jeżeli dotyczy wielu budynków",
+    });
+  }
+
+  return [
+    ...baseSegments,
     {
       key: "level",
       title: "Poziom",
@@ -533,8 +730,20 @@ function validateEditorDraft(draft: StandardEditorDraft): StandardEditorValidati
 
 export function StandardView({ isAdminMode }: StandardViewProps) {
   const namingStandardVersion = useNamingStandardVersion();
-  const namingStandardConfig = useMemo(() => getNamingStandardConfigSnapshot(), [namingStandardVersion]);
-  const sectionOptions = useMemo(() => buildSectionOptions(), [namingStandardVersion]);
+  const runtimeNamingStandardConfig = useMemo(
+    () => getNamingStandardConfigSnapshot(),
+    [namingStandardVersion],
+  );
+  const [selectedStandardVersion, setSelectedStandardVersion] = useState<NamingStandardVersionKey>(
+    runtimeNamingStandardConfig.activeRuntimeVersion,
+  );
+  const [namingStandardConfig, setLocalNamingStandardConfig] = useState<NamingStandardConfig>(
+    runtimeNamingStandardConfig,
+  );
+  const [isLoadingStandardVersion, setIsLoadingStandardVersion] = useState(false);
+  const [isPublishingStandard, setIsPublishingStandard] = useState(false);
+  const [isExportingWorkbook, setIsExportingWorkbook] = useState(false);
+  const sectionOptions = useMemo(() => buildSectionOptions(namingStandardConfig), [namingStandardConfig]);
   const defaultSelections = useMemo(() => buildDefaultSelections(sectionOptions), [sectionOptions]);
   const [activeSection, setActiveSection] = useState<CodeSectionKey>("documentTypes");
   const [activeGuideKey, setActiveGuideKey] = useState<InstructionKey>("documentType");
@@ -549,7 +758,10 @@ export function StandardView({ isAdminMode }: StandardViewProps) {
   );
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const queryTokens = tokenizeText(deferredSearchQuery.trim());
-  const guideSegments = buildGuideSegments(selection);
+  const guideSegments = useMemo(
+    () => buildGuideSegments(selection, selectedStandardVersion),
+    [selection, selectedStandardVersion],
+  );
   const exampleFileName = buildExampleFileName(guideSegments);
   const pendingStandardValues = useMemo(
     () => buildDraftValues(adminDraft, namingStandardConfig.values),
@@ -576,11 +788,66 @@ export function StandardView({ isAdminMode }: StandardViewProps) {
     [activeEditorRows, adminFilter],
   );
   const activeEditorErrors = editableActiveSection ? adminValidation.rowErrors[editableActiveSection] : {};
-  const canSaveStandard = hasAdminChanges && !hasAdminValidationErrors && !isSavingStandard;
+  const canSaveStandard = hasAdminChanges && !hasAdminValidationErrors && !isSavingStandard && !isPublishingStandard;
+  const canPublishStandard = !hasAdminValidationErrors && !isSavingStandard && !isPublishingStandard;
   const pendingStatusRow =
     pendingStatusChange && pendingStatusChange.sectionKey === editableActiveSection
       ? activeEditorRows.find((row) => row.id === pendingStatusChange.rowId) ?? null
       : null;
+
+  useEffect(() => {
+    if (selectedStandardVersion === runtimeNamingStandardConfig.versionKey) {
+      setLocalNamingStandardConfig(runtimeNamingStandardConfig);
+    }
+  }, [runtimeNamingStandardConfig, selectedStandardVersion]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    if (!fileFilterApi) {
+      setLocalNamingStandardConfig(runtimeNamingStandardConfig);
+      setAdminDraft(buildEditorDraft(runtimeNamingStandardConfig.values));
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setIsLoadingStandardVersion(true);
+    setAdminNotice(null);
+    setPendingStatusChange(null);
+
+    void fileFilterApi
+      .getNamingStandard(selectedStandardVersion)
+      .then((nextConfig) => {
+        if (!cancelled) {
+          setLocalNamingStandardConfig(nextConfig);
+          setAdminDraft(buildEditorDraft(nextConfig.values));
+        }
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setAdminNotice({
+            tone: "error",
+            text: error instanceof Error ? error.message : "Nie udało się wczytać wybranej wersji standardu.",
+          });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsLoadingStandardVersion(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [runtimeNamingStandardConfig, selectedStandardVersion]);
+
+  useEffect(() => {
+    if (!guideSegments.some((segment) => segment.key === activeGuideKey)) {
+      setActiveGuideKey("documentType");
+    }
+  }, [activeGuideKey, guideSegments]);
 
   useEffect(() => {
     setSelection((current) => {
@@ -632,15 +899,10 @@ export function StandardView({ isAdminMode }: StandardViewProps) {
 
   const matchingSections = SECTION_ORDER.filter((sectionKey) => matchesBySection[sectionKey].length > 0);
   const activeOptions = queryTokens.length > 0 ? matchesBySection[activeSection] : sectionOptions[activeSection];
-  const previewRevisionOptions =
-    activeSection === "revisions" && queryTokens.length === 0
-      ? [
-          ...activeOptions.filter((option) => /^R0[0-4]$/.test(option.code)),
-          ...activeOptions.filter((option) => /^W0[1-4]$/.test(option.code)),
-        ]
-      : activeOptions;
-  const showRevisionOverflowHint =
-    activeSection === "revisions" && queryTokens.length === 0 && previewRevisionOptions.length < activeOptions.length;
+  const activeOptionGroups = useMemo(
+    () => buildStandardOptionGroups(activeSection, activeOptions, queryTokens.length > 0),
+    [activeOptions, activeSection, queryTokens.length],
+  );
   const selectedOption =
     findOptionByCode(sectionOptions[activeSection], selection[activeSection]) ??
     sectionOptions[activeSection][0] ??
@@ -784,13 +1046,19 @@ export function StandardView({ isAdminMode }: StandardViewProps) {
     setPendingStatusChange(null);
 
     try {
-      const nextConfig = await saveRuntimeNamingStandard(pendingStandardValues);
+      if (!fileFilterApi) {
+        throw new Error("API aplikacji jest niedostępne w tym trybie uruchomienia.");
+      }
+
+      const nextConfig = await fileFilterApi.saveNamingStandard(pendingStandardValues, selectedStandardVersion);
+      setLocalNamingStandardConfig(nextConfig);
+      if (nextConfig.activeRuntimeVersion === selectedStandardVersion) {
+        setNamingStandardConfig(nextConfig);
+      }
       setAdminDraft(buildEditorDraft(nextConfig.values));
       setAdminNotice({
         tone: "success",
-        text: nextConfig.lastReportPath
-          ? "Standard został zapisany. Raport zmian zapisano w historii."
-          : "Standard został zapisany.",
+        text: "Standard został zapisany lokalnie. Opublikuj go, żeby zaktualizować wspólny JSON.",
       });
     } catch (error) {
       setAdminNotice({
@@ -802,12 +1070,90 @@ export function StandardView({ isAdminMode }: StandardViewProps) {
     }
   }
 
+  async function handlePublishStandard() {
+    if (hasAdminValidationErrors) {
+      setAdminNotice({
+        tone: "error",
+        text: "Popraw błędy w aktywnych słownikach przed publikacją standardu.",
+      });
+      return;
+    }
+
+    setIsPublishingStandard(true);
+    setAdminNotice(null);
+    setPendingStatusChange(null);
+
+    try {
+      if (!fileFilterApi) {
+        throw new Error("API aplikacji jest niedostępne w tym trybie uruchomienia.");
+      }
+
+      const nextConfig = await fileFilterApi.publishNamingStandard(pendingStandardValues, selectedStandardVersion);
+      setLocalNamingStandardConfig(nextConfig);
+      setNamingStandardConfig(nextConfig);
+      setAdminDraft(buildEditorDraft(nextConfig.values));
+      setAdminNotice({
+        tone: "success",
+        text: nextConfig.syncMessage || `Opublikowano standard ${nextConfig.versionLabel}.`,
+      });
+    } catch (error) {
+      setAdminNotice({
+        tone: "error",
+        text: error instanceof Error ? error.message : "Nie udało się opublikować standardu.",
+      });
+    } finally {
+      setIsPublishingStandard(false);
+    }
+  }
+
+  async function handleExportWorkbook() {
+    setIsExportingWorkbook(true);
+    setAdminNotice(null);
+
+    try {
+      if (!fileFilterApi) {
+        throw new Error("API aplikacji jest niedostępne w tym trybie uruchomienia.");
+      }
+
+      const result = await fileFilterApi.exportNamingStandardWorkbook(selectedStandardVersion);
+      if (result.saved) {
+        setAdminNotice({
+          tone: "success",
+          text: "Excel standardu został zapisany.",
+        });
+      }
+    } catch (error) {
+      setAdminNotice({
+        tone: "error",
+        text: error instanceof Error ? error.message : "Nie udało się wyeksportować Excela standardu.",
+      });
+    } finally {
+      setIsExportingWorkbook(false);
+    }
+  }
+
   return (
     <section className="standard-view">
       <div className="naming-card standard-instruction-card">
-        <div className="panel-header">
+        <div className="panel-header standard-version-header">
           <div>
             <h2>Jak czytać nazwę pliku:</h2>
+            <p className="standard-copy">
+              Wybrany standard: {namingStandardConfig.versionLabel}. W projekcie obowiązuje wersja z pliku nazewnictwo.json.
+            </p>
+          </div>
+          <div className="standard-version-controls" aria-label="Wybór wersji standardu">
+            {(["v3", "v4"] as const).map((versionKey) => (
+              <button
+                key={versionKey}
+                type="button"
+                className={`chip ${selectedStandardVersion === versionKey ? "active" : ""}`}
+                onClick={() => setSelectedStandardVersion(versionKey)}
+                disabled={isLoadingStandardVersion}
+              >
+                {versionKey}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -896,7 +1242,9 @@ export function StandardView({ isAdminMode }: StandardViewProps) {
           </div>
           <div className="standard-dictionaries-header-actions">
             <div className="status-strip standard-status-strip">
-              <span>{formatPolishCount(sectionOptions[activeSection].length, "kod", "kody", "kodów")} w sekcji</span>
+              {activeSection !== "revisions" ? (
+                <span>{formatPolishCount(sectionOptions[activeSection].length, "kod", "kody", "kodów")} w sekcji</span>
+              ) : null}
               {!isAdminMode && queryTokens.length > 0 ? (
                 <span>{formatPolishCount(activeOptions.length, "wynik", "wyniki", "wyników")} po filtrowaniu</span>
               ) : null}
@@ -921,7 +1269,7 @@ export function StandardView({ isAdminMode }: StandardViewProps) {
                 onClick={() => handleSectionChange(sectionKey)}
               >
                 <span>{meta.label}</span>
-                <strong>{sectionOptions[sectionKey].length}</strong>
+                {sectionKey !== "revisions" ? <strong>{sectionOptions[sectionKey].length}</strong> : null}
               </button>
             );
           })}
@@ -981,9 +1329,17 @@ export function StandardView({ isAdminMode }: StandardViewProps) {
                   type="button"
                   className="ghost-button"
                   onClick={handleResetAdminDraft}
-                  disabled={!hasAdminChanges || isSavingStandard}
+                  disabled={!hasAdminChanges || isSavingStandard || isPublishingStandard}
                 >
                   Cofnij zmiany
+                </button>
+                <button
+                  type="button"
+                  className="ghost-button"
+                  onClick={() => void handleExportWorkbook()}
+                  disabled={isExportingWorkbook}
+                >
+                  {isExportingWorkbook ? "Eksportowanie..." : "Eksport Excel"}
                 </button>
                 <button
                   type="button"
@@ -992,6 +1348,14 @@ export function StandardView({ isAdminMode }: StandardViewProps) {
                   disabled={!canSaveStandard}
                 >
                   {isSavingStandard ? "Zapisywanie..." : "Zapisz standard"}
+                </button>
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={() => void handlePublishStandard()}
+                  disabled={!canPublishStandard}
+                >
+                  {isPublishingStandard ? "Publikowanie..." : "Opublikuj"}
                 </button>
               </div>
             </div>
@@ -1101,9 +1465,14 @@ export function StandardView({ isAdminMode }: StandardViewProps) {
                   <code>{namingStandardConfig.backupsPath || "Brak folderu historii"}</code>
                 </div>
                 <div className="standard-alias-list">
-                  <span className="standard-alias-pill">
-                    {namingStandardConfig.source === "userData" ? "plik użytkownika" : "wersja wbudowana"}
+                <span className="standard-alias-pill">
+                    {namingStandardConfig.source === "sharePoint"
+                      ? "SharePoint"
+                      : namingStandardConfig.source === "userData"
+                        ? "plik użytkownika"
+                        : "wersja wbudowana"}
                   </span>
+                  <span className="standard-alias-pill">{namingStandardConfig.versionLabel}</span>
                   {editableActiveSection ? (
                     <span className="standard-alias-pill">{getEditorCodeHint(editableActiveSection)}</span>
                   ) : null}
@@ -1242,7 +1611,9 @@ export function StandardView({ isAdminMode }: StandardViewProps) {
                   <span>{isAdminMode ? "Podgląd tylko do odczytu" : activeMeta.title}</span>
                   <strong>{SECTION_META[activeSection].label}</strong>
                 </div>
-                <span>{formatPolishCount(activeOptions.length, "pozycja", "pozycje", "pozycji")}</span>
+                {activeSection !== "revisions" ? (
+                  <span>{formatPolishCount(activeOptions.length, "pozycja", "pozycje", "pozycji")}</span>
+                ) : null}
               </div>
 
               {activeOptions.length === 0 ? (
@@ -1250,29 +1621,39 @@ export function StandardView({ isAdminMode }: StandardViewProps) {
                   <p>W tej sekcji nie ma wyników dla bieżącego wyszukiwania.</p>
                 </div>
               ) : (
-                <div className="standard-option-list">
-                  {previewRevisionOptions.map((option) => (
-                    <button
-                      key={option.code}
-                      type="button"
-                      className={`standard-option-row ${selection[activeSection] === option.code ? "active" : ""}`}
-                      style={getAccentStyle(SECTION_TO_GUIDE_KEY[activeSection])}
-                      onClick={() => handleOptionSelect(activeSection, option.code)}
-                    >
-                      <span className="standard-option-code">{option.code}</span>
-                      <div className="standard-option-copy">
-                        <strong>{stripCodePrefix(option.label)}</strong>
-                        <span>{option.label}</span>
-                      </div>
-                    </button>
-                  ))}
-                  {showRevisionOverflowHint ? (
-                    <div className="standard-option-overflow" aria-hidden="true">
-                      <span />
-                      <span />
-                      <span />
+                <div
+                  className={`standard-option-list ${
+                    activeSection === "revisions" && queryTokens.length === 0 ? "revision-columns" : ""
+                  }`}
+                >
+                  {activeOptionGroups.map((group) => (
+                    <div key={group.id} className="standard-option-group">
+                      {group.items.map((item) =>
+                        item.kind === "overflow" ? (
+                          <div key={item.id} className="standard-option-overflow" aria-hidden="true">
+                            <span />
+                            <span />
+                            <span />
+                          </div>
+                        ) : (
+                          <button
+                            key={item.option.code}
+                            type="button"
+                            className={`standard-option-row ${
+                              selection[activeSection] === item.option.code ? "active" : ""
+                            }`}
+                            style={getAccentStyle(SECTION_TO_GUIDE_KEY[activeSection])}
+                            onClick={() => handleOptionSelect(activeSection, item.option.code)}
+                          >
+                            <span className="standard-option-code">{item.option.code}</span>
+                            <div className="standard-option-copy">
+                              <strong>{stripCodePrefix(item.option.label)}</strong>
+                            </div>
+                          </button>
+                        ),
+                      )}
                     </div>
-                  ) : null}
+                  ))}
                 </div>
               )}
             </div>

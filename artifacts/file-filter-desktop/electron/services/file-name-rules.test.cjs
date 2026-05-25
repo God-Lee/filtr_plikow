@@ -3,7 +3,8 @@ const test = require("node:test");
 const namingStandards = require("../../shared/naming-standards.json");
 const { buildAllowedSegmentValues, parseFileName } = require("./file-name-rules.cjs");
 
-const allowedSegmentValues = buildAllowedSegmentValues(namingStandards);
+const allowedSegmentValues = buildAllowedSegmentValues(namingStandards, "v3");
+const allowedSegmentValuesV4 = buildAllowedSegmentValues(namingStandards, "v4");
 
 test("accepts a valid project file name", () => {
   const result = parseFileName("25145-PW-AR-PRO-P0-A01-R00-S1.pdf", "25145", allowedSegmentValues);
@@ -18,6 +19,30 @@ test("rejects a file name with wrong segment count", () => {
 
   assert.equal(result.isValid, false);
   assert.match(result.invalidReason, /Oczekiwano 8 segmentów/);
+});
+
+test("accepts a valid v4 project file name with building segment", () => {
+  const result = parseFileName("25145-PW-AR-PRO-B-P0-A01-R00-S1.pdf", "25145", allowedSegmentValuesV4);
+
+  assert.equal(result.isValid, true);
+  assert.equal(result.invalidReason, null);
+  assert.equal(result.parsedSegments.buildingCode, "B");
+  assert.equal(result.parsedSegments.level, "P0");
+});
+
+test("rejects an 8-segment name when v4 is active", () => {
+  const result = parseFileName("25145-PW-AR-PRO-P0-A01-R00-S1.pdf", "25145", allowedSegmentValuesV4);
+
+  assert.equal(result.isValid, false);
+  assert.match(result.invalidReason, /Oczekiwano 9 segmentów/);
+});
+
+test("rejects an invalid v4 building segment", () => {
+  const result = parseFileName("25145-PW-AR-PRO-B1-P0-A01-R00-S1.pdf", "25145", allowedSegmentValuesV4);
+
+  assert.equal(result.isValid, false);
+  assert.match(result.invalidReason, /Budynek/);
+  assert.equal(result.parsedSegments.buildingCode, null);
 });
 
 test("rejects a file name with a different project number", () => {
