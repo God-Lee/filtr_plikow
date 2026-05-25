@@ -32,7 +32,7 @@ type DecodingHeroMenuProps = {
 type StandardHeroMenuProps = {
   isAdminMode: boolean;
   onChangeAdminPassword: () => void;
-  onToggleAdminMode: () => void;
+  onExitAdminMode: () => void;
 };
 
 function HeroMenu({ expandedAriaLabel, collapsedAriaLabel, items }: HeroMenuProps) {
@@ -134,7 +134,7 @@ export function DecodingHeroMenu({
 export function StandardHeroMenu({
   isAdminMode,
   onChangeAdminPassword,
-  onToggleAdminMode,
+  onExitAdminMode,
 }: StandardHeroMenuProps) {
   return (
     <HeroMenu
@@ -143,7 +143,8 @@ export function StandardHeroMenu({
       items={[
         {
           label: isAdminMode ? "Wyłącz tryb administratora" : "Włącz tryb administratora",
-          onSelect: onToggleAdminMode,
+          onSelect: onExitAdminMode,
+          disabled: !isAdminMode,
         },
         {
           label: "Zmień hasło administratora",

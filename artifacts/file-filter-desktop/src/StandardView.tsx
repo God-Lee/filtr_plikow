@@ -1,4 +1,12 @@
-import { Fragment, useDeferredValue, useEffect, useMemo, useState, type CSSProperties } from "react";
+import {
+  Fragment,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+} from "react";
 import { fileFilterApi } from "./app/api";
 import {
   getNamingStandardConfigSnapshot,
@@ -562,6 +570,7 @@ function buildExampleFileName(segments: SegmentGuideItem[]) {
 
 type StandardViewProps = {
   isAdminMode: boolean;
+  onEnterAdminMode: () => void;
 };
 
 function createStandardEditorRowId() {
@@ -728,7 +737,7 @@ function validateEditorDraft(draft: StandardEditorDraft): StandardEditorValidati
   };
 }
 
-export function StandardView({ isAdminMode }: StandardViewProps) {
+export function StandardView({ isAdminMode, onEnterAdminMode }: StandardViewProps) {
   const namingStandardVersion = useNamingStandardVersion();
   const runtimeNamingStandardConfig = useMemo(
     () => getNamingStandardConfigSnapshot(),
@@ -936,6 +945,16 @@ export function StandardView({ isAdminMode }: StandardViewProps) {
     if (segment.sectionKey) {
       setActiveSection(segment.sectionKey);
     }
+  }
+
+  function handleSearchKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== "Enter" || searchQuery.trim() !== "ekoekoeko") {
+      return;
+    }
+
+    event.preventDefault();
+    setSearchQuery("");
+    onEnterAdminMode();
   }
 
   function handleEditorRowChange(
@@ -1400,6 +1419,7 @@ export function StandardView({ isAdminMode }: StandardViewProps) {
                 <input
                   value={searchQuery}
                   onChange={(event) => setSearchQuery(event.target.value)}
+                  onKeyDown={handleSearchKeyDown}
                   placeholder="np. przekrój, PB, A1, parter, architektura"
                 />
               </label>

@@ -228,12 +228,18 @@ function buildDefaultStore() {
 
 function sanitizeStandardEntry(value, versionKey) {
   const source = value && typeof value === "object" ? value : {};
-  return {
+  const entry = {
     versionKey,
     versionLabel: parseVersionLabel(source.versionLabel, versionKey).label,
     updatedAt: typeof source.updatedAt === "string" ? source.updatedAt : new Date().toISOString(),
     values: sanitizeNamingStandardData(source.values ?? source),
   };
+
+  if (source.pendingPublishBaseValues && typeof source.pendingPublishBaseValues === "object") {
+    entry.pendingPublishBaseValues = sanitizeNamingStandardData(source.pendingPublishBaseValues);
+  }
+
+  return entry;
 }
 
 function sanitizeChangeLog(value) {
@@ -311,6 +317,10 @@ function buildProjectedValues(value, mode) {
     revisions: { ...value.revisions },
     statuses: projectEditableSection(value.statuses, mode),
   };
+}
+
+function areNamingStandardValuesEqual(left, right) {
+  return JSON.stringify(sanitizeNamingStandardData(left)) === JSON.stringify(sanitizeNamingStandardData(right));
 }
 
 function buildConfig({
@@ -695,10 +705,17 @@ async function saveNamingStandard(nextValues, options = {}) {
   const timestamp = formatTimestampForFileName(timestampDate);
   await writeBackupSnapshot(store, versionKey, timestamp);
 
+  const currentStandard = store.standards[versionKey];
+  const currentValues = sanitizeNamingStandardData(currentStandard.values);
+  const pendingPublishBaseValues =
+    currentStandard.pendingPublishBaseValues ??
+    (areNamingStandardValuesEqual(currentValues, preparedValues) ? undefined : currentValues);
+
   store.standards[versionKey] = {
-    ...store.standards[versionKey],
+    ...currentStandard,
     updatedAt: timestampDate.toISOString(),
     values: preparedValues,
+    pendingPublishBaseValues,
   };
 
   await writeJsonFile(localStorePath, store);
@@ -730,9 +747,33 @@ async function publishNamingStandard(nextValues, options = {}) {
   const timestamp = formatTimestampForFileName(timestampDate);
   await writeBackupSnapshot(store, versionKey, timestamp);
 
-  const previousValues = sanitizeNamingStandardData(store.standards[versionKey].values);
+  const currentStandard = store.standards[versionKey];
+  const previousValues = sanitizeNamingStandardData(
+    currentStandard.pendingPublishBaseValues ?? currentStandard.values,
+  );
   const nextVersionLabel = bumpMinorVersionLabel(store.standards[versionKey].versionLabel, versionKey);
   const changeLogEntry = buildChangeLogEntry(previousValues, preparedValues, versionKey, nextVersionLabel, timestampDate);
+
+  if (!changeLogEntry) {
+    store.standards[versionKey] = {
+      ...currentStandard,
+      updatedAt: timestampDate.toISOString(),
+      values: preparedValues,
+      pendingPublishBaseValues: undefined,
+    };
+
+    await writeJsonFile(localStorePath, store);
+
+    return buildConfig({
+      source: "userData",
+      store,
+      versionKey,
+      targetPath: localStorePath,
+      sharedPath,
+      backupsPath,
+      syncMessage: `Brak zmian do publikacji dla standardu ${currentStandard.versionLabel}.`,
+    });
+  }
 
   store.publishedAt = timestampDate.toISOString();
   store.activeRuntimeVersion = versionKey;

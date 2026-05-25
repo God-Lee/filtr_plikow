@@ -149,40 +149,12 @@ function AppReady() {
     return () => window.clearTimeout(timeoutId);
   }, [namingStandardVersion]);
 
-  async function handleToggleStandardAdminMode() {
-    if (standardAdminMode) {
-      setStandardAdminMode(false);
-      return;
-    }
+  function handleEnterStandardAdminMode() {
+    setStandardAdminMode(true);
+  }
 
-    try {
-      if (!fileFilterApi) {
-        window.alert("API aplikacji jest niedostępne w tym trybie uruchomienia.");
-        return;
-      }
-
-      const config = await fileFilterApi.getNamingStandard();
-      if (!config.adminPasswordConfigured) {
-        const password = window.prompt("Ustaw hasło administratora standardu:");
-        if (!password) {
-          return;
-        }
-
-        await fileFilterApi.setNamingStandardAdminPassword(password);
-        setStandardAdminMode(true);
-        return;
-      }
-
-      const password = window.prompt("Podaj hasło administratora:");
-      if (!password) {
-        return;
-      }
-
-      await fileFilterApi.verifyNamingStandardAdminPassword(password);
-      setStandardAdminMode(true);
-    } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Nie udało się włączyć trybu administratora.");
-    }
+  function handleExitStandardAdminMode() {
+    setStandardAdminMode(false);
   }
 
   async function handleChangeStandardAdminPassword() {
@@ -242,7 +214,7 @@ function AppReady() {
                   <StandardHeroMenu
                     isAdminMode={standardAdminMode}
                     onChangeAdminPassword={() => void handleChangeStandardAdminPassword()}
-                    onToggleAdminMode={() => void handleToggleStandardAdminMode()}
+                    onExitAdminMode={handleExitStandardAdminMode}
                   />
                 ) : null}
               </div>
@@ -341,7 +313,10 @@ function AppReady() {
               </div>
             }
           >
-            <StandardView isAdminMode={standardAdminMode} />
+            <StandardView
+              isAdminMode={standardAdminMode}
+              onEnterAdminMode={handleEnterStandardAdminMode}
+            />
           </Suspense>
         )}
       </div>

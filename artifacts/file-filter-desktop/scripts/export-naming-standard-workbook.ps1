@@ -88,6 +88,22 @@ function Get-EditableActive {
   return $Entry.active -ne $false
 }
 
+function Format-CodeLabel {
+  param(
+    [string]$Code,
+    [string]$Label
+  )
+
+  $cleanCode = [string]$Code
+  $cleanLabel = [string]$Label
+
+  if ($cleanLabel -match "^\s*$([regex]::Escape($cleanCode))\s+-\s+") {
+    return $cleanLabel
+  }
+
+  return "$cleanCode - $cleanLabel"
+}
+
 function New-Row {
   param(
     [int]$Index,
@@ -103,17 +119,27 @@ $values = $standard.values
 $changeLog = @($data.changeLog)
 $versionLabel = [string]$standard.versionLabel
 $exportDate = (Get-Date).ToString("yyyy-MM-dd")
+$polishL = [string][char]0x0142
+$polishS = [string][char]0x015B
+$polishC = [string][char]0x0107
+$polishZDot = [string][char]0x017C
+$polishODash = [string][char]0x00F3
+$branchHeader = "Bran$polishZDot" + "a"
+$lengthHeader = "D$polishL" + "ugo$polishS$polishC"
+$branchSegment = "BRAN$polishZDot" + "A"
+$branchLetterLabel = "Litera bran$polishZDot" + "y"
+$detailsSheetName = "Szczeg$polishODash$polishL" + "y"
 
 $headers = @(
   "Numer projektu",
   "Faza",
-  "Branża",
+  $branchHeader,
   "Typ",
   "Poziom",
   "Nr rysunku",
   "Rewizja",
   "Status",
-  "Długość"
+  $lengthHeader
 )
 
 $exampleSegments = @("24091", "PB", "AR", "PZT", "P1", "A01", "R00", "S0")
@@ -149,7 +175,7 @@ $exampleCells.Add((New-InlineStringCell "I7" ([string]$exampleName.Length) 0))
 $namingRows.Add((New-Row 7 $exampleCells.ToArray()))
 
 $segmentCells = [System.Collections.Generic.List[string]]::new()
-foreach ($segment in @("Projekt", "FAZA", "BRANŻA", "TYP", "POZIOM", "NR", "REWIZJA", "STATUS", "SUMA")) {
+foreach ($segment in @("Projekt", "FAZA", $branchSegment, "TYP", "POZIOM", "NR", "REWIZJA", "STATUS", "SUMA")) {
   $column = [char]([int][char]'A' + $segmentCells.Count)
   $segmentCells.Add((New-InlineStringCell "$column`8" $segment 5))
 }
@@ -160,7 +186,7 @@ $sectionColumns = [ordered]@{
   C = Get-ObjectEntries $values.disciplines
   D = Get-ObjectEntries $values.documentTypes
   E = Get-ObjectEntries $values.levels
-  F = @(@{ Name = "X"; Value = "Litera branży" })
+  F = @(@{ Name = "X"; Value = $branchLetterLabel })
   G = (1..20 | ForEach-Object { @{ Name = $_.ToString("00"); Value = "Numer arkusza $($_.ToString("00"))" } })
   H = Get-ObjectEntries $values.revisions
   I = Get-ObjectEntries $values.statuses
@@ -188,7 +214,7 @@ for ($rowOffset = 0; $rowOffset -lt $maxRows; $rowOffset += 1) {
     $label = if ($column -eq "H") { [string]$entry.Value } else { Get-EditableLabel $entry.Value }
     $active = if ($column -in @("B", "C", "D", "E", "I")) { Get-EditableActive $entry.Value } else { $true }
     $style = if ($active) { 0 } else { 6 }
-    $cells.Add((New-InlineStringCell "$column$rowIndex" "$code - $label" $style))
+    $cells.Add((New-InlineStringCell "$column$rowIndex" (Format-CodeLabel $code $label) $style))
   }
 
   $namingRows.Add((New-Row $rowIndex $cells.ToArray()))
@@ -244,7 +270,7 @@ foreach ($entry in $changeLog) {
 
   $summary = [string]$entry.summary
   $anchor = $detailsAnchors[[string]$entry.id]
-  $formula = "HYPERLINK(""#'Szczegóły'!A$anchor"",""$(Escape-FormulaString $summary)"")"
+  $formula = "HYPERLINK(""#'$detailsSheetName'!A$anchor"",""$(Escape-FormulaString $summary)"")"
   $logRows.Add((New-Row $logRowIndex @(
     (New-InlineStringCell "A$logRowIndex" ([string]$entry.versionLabel) 0),
     (New-InlineStringCell "B$logRowIndex" ([string]$entry.at) 0),
@@ -364,7 +390,7 @@ $workbookXml = @"
   <sheets>
     <sheet name="Nazewnictwo" sheetId="1" r:id="rId1"/>
     <sheet name="Log zmian" sheetId="2" r:id="rId2"/>
-    <sheet name="Szczegóły" sheetId="3" r:id="rId3"/>
+    <sheet name="$detailsSheetName" sheetId="3" r:id="rId3"/>
   </sheets>
 </workbook>
 "@

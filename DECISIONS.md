@@ -76,6 +76,16 @@ Ten plik służy do zapisywania ustaleń, które mają zatrzymać powracanie do 
 - Wpływ na UI: nawigacja nadal pokazuje `Nazwij`, ale widok informuje o przyszłym module.
 - Wpływ techniczny: współdzielone funkcje domenowe zostają tylko tam, gdzie używają ich `Odkoduj` i `Standard`.
 
+### D-009 Batchowa weryfikacja zmian
+
+- Status: aktywna
+- Data: 2026-05-25
+- Decyzja: w tym projekcie nie uruchamiamy pełnego buildu ani testów po każdej drobnej zmianie. Domyślnie grupujemy powiązane poprawki i weryfikujemy je po zamknięciu sensownej paczki.
+- Powód: projekt jest rozwijany iteracyjnie, a testowanie każdej małej edycji spowalnia pracę bez proporcjonalnego zysku.
+- Konsekwencje: drobne zmiany tekstowe i UI sprawdzamy przez diff oraz lokalną ocenę kodu; build, typecheck albo test uruchamiamy po grupie zmian lub na koniec większego zadania.
+- Wpływ na UI: po większych zmianach UI nadal robimy kontrolę zachowania przy zwężaniu okna, ale nie po każdej mikrokorekcie.
+- Wpływ techniczny: ryzykowne obszary wymagają celowanej weryfikacji od razu po zmianie. Dotyczy to szczególnie eksportu XLSX, zapisu JSON, publikacji i wersjonowania standardu, parserów nazw plików oraz IPC.
+
 ## Tematy do doprecyzowania
 
 - Minimalna szerokość, którą oficjalnie wspieramy bez kompromisów.
