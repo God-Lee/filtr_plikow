@@ -280,7 +280,10 @@ function AppReady() {
         {activeView === "filter" ? (
           <FilterView
             workspace={workspace}
-            onDecodeSelected={() => openDecodingView(workspace.selectedFiles)}
+            onDecodeSelected={() => {
+              workspace.logDecodeSelectedAction();
+              openDecodingView(workspace.selectedFiles);
+            }}
           />
         ) : activeView === "naming" ? (
           <section className="naming-placeholder-view">

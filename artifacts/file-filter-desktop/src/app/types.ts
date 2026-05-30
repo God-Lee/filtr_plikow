@@ -197,6 +197,7 @@ export type SortDirection = "asc" | "desc";
 
 export type SortKey =
   | "fileName"
+  | "humanLabel"
   | "isValid"
   | "createdAt"
   | "modifiedAt"
@@ -341,6 +342,21 @@ export type ProjectProfileExportOptions = {
   buildingCount?: number;
 };
 
+export type SearchAnalyticsResult = {
+  saved: boolean;
+  storage: "project" | "local";
+};
+
+export type SearchAnalyticsEvent = {
+  kind: "search" | "open-file" | "show-in-folder" | "decode-selected" | "search-feedback" | "human-label-suggestion";
+  timestamp?: string;
+  projectName?: string;
+  projectNumber?: string;
+  namingStandardVersion?: ProjectNamingStandardVersion;
+  query?: string;
+  [key: string]: unknown;
+};
+
 export interface FileFilterApi {
   getSettings: () => Promise<AppSettings>;
   getNamingStandard: (versionKey?: NamingStandardVersionKey) => Promise<NamingStandardConfig>;
@@ -371,6 +387,7 @@ export interface FileFilterApi {
   exportInvalidFilesReport: (
     files: InvalidReportFile[],
   ) => Promise<ExportInvalidFilesReportResult>;
+  logSearchAnalyticsEvent: (event: SearchAnalyticsEvent) => Promise<SearchAnalyticsResult>;
   exportProjectProfile: (
     projectName: string,
     options?: ProjectProfileExportOptions,

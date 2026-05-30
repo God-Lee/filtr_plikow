@@ -11,9 +11,9 @@ import type {
   SortKey,
 } from "../../../app/types";
 import { FilterSummaryBar } from "./FilterSummaryBar";
-import { SORTABLE_COLUMNS, getValidationLabel } from "../domain";
+import { SORTABLE_COLUMNS, getHumanFileLabel, getValidationLabel, type HumanLabelOverrides } from "../domain";
 
-const COLUMN_ORDER_STORAGE_KEY = "file-filter.columnOrder";
+const COLUMN_ORDER_STORAGE_KEY = "file-filter.columnOrder.v2";
 const DEFAULT_REORDERABLE_COLUMN_KEYS = SORTABLE_COLUMNS
   .map((column) => column.key)
   .filter((columnKey) => columnKey !== "fileName") as FilterColumnKey[];
@@ -140,7 +140,9 @@ function formatFileDate(value: string | null | undefined) {
 function renderColumnCell(
   file: FileRecord,
   columnKey: FilterColumnKey,
-  onShowInFolder: (targetPath: string) => void,
+  humanLabelOverrides: HumanLabelOverrides,
+  onHumanLabelSuggestion: (file: FileRecord) => void,
+  onShowInFolder: (file: FileRecord) => void,
 ) {
   switch (columnKey) {
     case "fileName":
@@ -150,7 +152,7 @@ function renderColumnCell(
             <button
               type="button"
               className="file-name-button"
-              onClick={() => onShowInFolder(file.absolutePath)}
+              onClick={() => onShowInFolder(file)}
               aria-label={`Pokaż plik ${file.fileName} w folderze`}
               data-tooltip="Kliknij, aby pokazać plik w folderze"
             >
@@ -159,6 +161,22 @@ function renderColumnCell(
           </div>
         </td>
       );
+    case "humanLabel": {
+      const humanLabel = getHumanFileLabel(file, humanLabelOverrides);
+      return (
+        <td key={columnKey}>
+          {humanLabel.label}
+          {humanLabel.source === "missing" ? (
+            <>
+              {" "}
+              <button type="button" className="link-button" onClick={() => onHumanLabelSuggestion(file)}>
+                Zaproponuj
+              </button>
+            </>
+          ) : null}
+        </td>
+      );
+    }
     case "isValid":
       return (
         <td key={columnKey} className="column-status">
@@ -216,11 +234,12 @@ type ResultsTableProps = {
   dateFilters: Record<DateFilterKey, DateFilterValue | null>;
   onClearSelection: () => void;
   onDecodeSelected: () => void;
-  onOpenFile: (targetPath: string) => void;
+  onHumanLabelSuggestion: (file: FileRecord) => void;
+  onOpenFile: (file: FileRecord) => void;
   onRefreshProject: () => void;
   onSearchQueryChange: (value: string) => void;
   onSetDateFilter: (dateKey: DateFilterKey, filter: DateFilterValue | null) => void;
-  onShowInFolder: (targetPath: string) => void;
+  onShowInFolder: (file: FileRecord) => void;
   onToggleColumnVisibility: (columnKey: FilterColumnKey) => void;
   onToggleCompactMode: (compactMode: boolean) => void;
   onToggleSelectedOnly: (checked: boolean) => void;
@@ -237,6 +256,7 @@ type ResultsTableProps = {
   toggleFileSelection: (fileId: string) => void;
   toggleSort: (sortKey: SortKey) => void;
   visibleColumnKeys: FilterColumnKey[];
+  humanLabelOverrides: HumanLabelOverrides;
 };
 
 export function ResultsTable({
@@ -244,6 +264,7 @@ export function ResultsTable({
   dateFilters,
   onClearSelection,
   onDecodeSelected,
+  onHumanLabelSuggestion,
   onOpenFile,
   onRefreshProject,
   onSearchQueryChange,
@@ -265,6 +286,7 @@ export function ResultsTable({
   toggleFileSelection,
   toggleSort,
   visibleColumnKeys,
+  humanLabelOverrides,
 }: ResultsTableProps) {
   const [columnsMenuOpen, setColumnsMenuOpen] = useState(false);
   const [columnOrder, setColumnOrder] = useState<FilterColumnKey[]>(getInitialColumnOrder);
@@ -424,13 +446,15 @@ export function ResultsTable({
               />
             </div>
           </div>
-          <label className="compact-file-search-field" aria-label="Szukaj plików">
-            <input
-              value={searchQuery}
-              onChange={(event) => onSearchQueryChange(event.target.value)}
-              placeholder="Szukaj plików..."
-            />
-          </label>
+          {compactMode ? (
+            <label className="compact-file-search-field" aria-label="Szukaj plików">
+              <input
+                value={searchQuery}
+                onChange={(event) => onSearchQueryChange(event.target.value)}
+                placeholder="Szukaj plików..."
+              />
+            </label>
+          ) : null}
           <div className="results-selection-actions">
             <button
               type="button"
@@ -728,10 +752,18 @@ export function ResultsTable({
                           aria-label={`Zaznacz plik ${file.fileName}`}
                         />
                       </td>
-                      {visibleColumns.map((column) => renderColumnCell(file, column.key, onShowInFolder))}
+                      {visibleColumns.map((column) =>
+                        renderColumnCell(
+                          file,
+                          column.key,
+                          humanLabelOverrides,
+                          onHumanLabelSuggestion,
+                          onShowInFolder,
+                        ),
+                      )}
                       <td className="column-actions">
                         <div className="actions">
-                          <button onClick={() => onOpenFile(file.absolutePath)}>Otwórz plik</button>
+                          <button onClick={() => onOpenFile(file)}>Otwórz plik</button>
                         </div>
                       </td>
                     </tr>

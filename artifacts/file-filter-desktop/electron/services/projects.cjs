@@ -49,6 +49,10 @@ function getNamingStandardVersionKey(namingStandardVersion) {
 
 async function listProjects(projectsRoot) {
   await assertProjectsRootAvailable(projectsRoot);
+  if (await hasRequiredProjectSourceFolders(projectsRoot)) {
+    return [path.basename(projectsRoot)];
+  }
+
   const entries = await fs.readdir(projectsRoot, { withFileTypes: true });
   const projectNames = [];
 
@@ -102,6 +106,10 @@ async function getValidatedProjectPath(projectsRoot, projectName) {
   }
 
   const projectsRootRealPath = await assertProjectsRootAvailable(projectsRoot);
+  if ((await hasRequiredProjectSourceFolders(projectsRoot)) && projectName === path.basename(projectsRoot)) {
+    return projectsRoot;
+  }
+
   const projectNames = await listProjects(projectsRoot);
   if (!projectNames.includes(projectName)) {
     throw new Error("Nie znaleziono projektu w wybranym folderze ESP - Realizacje.");
@@ -280,6 +288,7 @@ async function scanProject(projectsRoot, projectName) {
 
 module.exports = {
   getProjectNamingStandardVersion,
+  getValidatedProjectPath,
   listProjects,
   markStatusConflicts,
   scanProject,

@@ -42,6 +42,7 @@ let STATUS_LABELS: Record<string, string> = namingStandards.statuses;
 
 export const SORTABLE_COLUMNS: Array<{ key: SortKey; label: string; className?: string }> = [
   { key: "fileName", label: "Plik", className: "column-file" },
+  { key: "humanLabel", label: "Po ludzku" },
   { key: "isValid", label: "Poprawność", className: "column-status" },
   { key: "createdAt", label: "Utworzono", className: "column-date" },
   { key: "modifiedAt", label: "Zmodyfikowano", className: "column-date" },
@@ -58,7 +59,18 @@ export const SORTABLE_COLUMNS: Array<{ key: SortKey; label: string; className?: 
 export function getDefaultVisibleColumnKeys(
   namingStandardVersion: ProjectNamingStandardVersion = 3,
 ): FilterColumnKey[] {
-  const defaultKeys = SORTABLE_COLUMNS.map((column) => column.key);
+  const defaultKeys: FilterColumnKey[] = [
+    "fileName",
+    "humanLabel",
+    "isValid",
+    "createdAt",
+    "modifiedAt",
+    "phase",
+    "drawingNumber",
+    "revision",
+    "status",
+  ];
+
   return namingStandardVersion === 4 ? defaultKeys : defaultKeys.filter((columnKey) => columnKey !== "buildingCode");
 }
 
@@ -112,7 +124,11 @@ export function sanitizeVisibleColumnKeys(
     return defaultVisibleColumnKeys;
   }
 
-  const allowedColumnKeys = new Set<SortKey>(getDefaultVisibleColumnKeys(namingStandardVersion));
+  const allowedColumnKeys = new Set<SortKey>(
+    SORTABLE_COLUMNS
+      .map((column) => column.key)
+      .filter((columnKey) => columnKey !== "buildingCode" || namingStandardVersion === 4),
+  );
   const visibleColumnKeys = columnKeys.filter(
     (columnKey): columnKey is FilterColumnKey =>
       typeof columnKey === "string" && allowedColumnKeys.has(columnKey as SortKey),
@@ -125,6 +141,8 @@ export function getSortValue(file: FileRecord, sortKey: SortKey) {
   switch (sortKey) {
     case "fileName":
       return file.fileName;
+    case "humanLabel":
+      return getHumanFileLabel(file).label;
     case "isValid":
       return getValidationLabel(file);
     case "createdAt":
@@ -193,8 +211,8 @@ export function getShouldRemovePdfExtensionOption(filters: FilterOptionMap) {
   return false;
 }
 
-export function filterFilesBySearch(files: FileRecord[], query: string) {
-  return files.filter((file) => matchesSearchCriteria(file, query));
+export function filterFilesBySearch(files: FileRecord[], query: string, humanLabelOverrides: HumanLabelOverrides = {}) {
+  return files.filter((file) => matchesSearchCriteria(file, query, humanLabelOverrides));
 }
 
 export function getFilterOptions(
@@ -282,8 +300,23 @@ export function getFilteredFiles(
   );
 }
 
-export function getSortedFiles(files: FileRecord[], sortConfig: SortConfig) {
+export function getSortedFiles(
+  files: FileRecord[],
+  sortConfig: SortConfig,
+  query = "",
+  humanLabelOverrides: HumanLabelOverrides = {},
+) {
+  const queryTokens = tokenizeText(normalizeText(query));
   return [...files].sort((left, right) => {
+    if (queryTokens.length > 0) {
+      const leftScore = getSearchScore(left, queryTokens, humanLabelOverrides);
+      const rightScore = getSearchScore(right, queryTokens, humanLabelOverrides);
+
+      if (leftScore !== rightScore) {
+        return rightScore - leftScore;
+      }
+    }
+
     if (left.isValid !== right.isValid) {
       return left.isValid ? -1 : 1;
     }
@@ -413,8 +446,144 @@ function getStatusFilterLabel(file: FileRecord) {
   return getMappedFilterLabel(file.parsedSegments?.status, STATUS_LABELS);
 }
 
-function getParsedSegmentLabels(file: FileRecord) {
+export type HumanLabelOverrides = Record<string, string>;
+
+export type HumanFileLabel = {
+  key: string | null;
+  label: string;
+  source: "seed" | "local" | "missing" | "unavailable";
+};
+
+const MISSING_HUMAN_LABEL = "Nie wiem co tu pokazać 😕 Pomożesz?";
+
+const DOCUMENT_TYPE_HUMAN_LABELS: Record<string, string> = {
+  CSE: "Przekrój",
+  DET: "Detal",
+  ELE: "Elewacje",
+  ROG: "Rzut",
+  RPO: "Rzut posadzek",
+  RSU: "Rzut sufitów",
+  ZST: "Zestawienie",
+};
+
+const DISCIPLINE_HUMAN_LABELS: Record<string, string> = {
+  AK: "Architektura krajobrazu",
+  AR: "Architektura",
+  AW: "Projekt wnętrz",
+  CR: "Koordynacja",
+  DR: "Drogowa",
+  EL: "Instalacje elektryczne",
+  ET: "Instalacje teletechniczne",
+  GE: "Geodezja",
+  GT: "Geotechnika / geologia",
+  KF: "Konstrukcja fundamentów",
+  KO: "Konstrukcja",
+  KP: "Konstrukcja pali",
+  KW: "Konstrukcja wiązarów",
+  PO: "Pożarowe ogólne",
+  PS: "SSP, DSO",
+  SA: "Instalacje sanitarne",
+  SD: "Instalacje wodociągowe",
+  SG: "Instalacja gazowa",
+  SK: "Instalacja kanalizacyjna",
+  SO: "Instalacje ogrzewania",
+  SW: "Wentylacja i klimatyzacja",
+  TK: "Technologia kuchni",
+  XX: "Wiele branż",
+};
+
+function getLevelHumanLabel(documentType: string, level: string) {
+  if (level === "XX") {
+    return "";
+  }
+
+  if (documentType === "ROG" && level === "P0") {
+    return "parteru";
+  }
+
+  if (documentType === "ROG" && level === "D0") {
+    return "dachu";
+  }
+
+  if (level.startsWith("P")) {
+    const floor = Number(level.slice(1));
+    return Number.isInteger(floor) ? `${floor} piętra` : "";
+  }
+
+  if (level.startsWith("B")) {
+    const basement = Number(level.slice(1));
+    return Number.isInteger(basement) ? `poziomu -${basement}` : "";
+  }
+
+  if (level === "D0") {
+    return "dachu";
+  }
+
+  return "";
+}
+
+function getSeedHumanLabel(documentType: string, level: string, disciplineCode: string) {
+  const typeLabel = DOCUMENT_TYPE_HUMAN_LABELS[documentType];
+  const disciplineLabel = DISCIPLINE_HUMAN_LABELS[disciplineCode] ?? DISCIPLINE_LABELS[disciplineCode];
+
+  if (!typeLabel || !disciplineLabel) {
+    return null;
+  }
+
+  const levelLabel = getLevelHumanLabel(documentType, level);
+  const description = levelLabel ? `${typeLabel} ${levelLabel}` : typeLabel;
+  return `${description} - ${disciplineLabel}`;
+}
+
+export function getHumanLabelKey(file: FileRecord) {
+  const segments = file.parsedSegments;
+  if (!segments?.disciplineCode || !segments.documentType || !segments.level) {
+    return null;
+  }
+
+  return `${segments.disciplineCode}|${segments.documentType}|${segments.level}`;
+}
+
+export function getHumanFileLabel(file: FileRecord, overrides: HumanLabelOverrides = {}): HumanFileLabel {
+  const segments = file.parsedSegments;
+  const key = getHumanLabelKey(file);
+
+  if (!segments?.disciplineCode || !segments.documentType || !segments.level || !key) {
+    return {
+      key: null,
+      label: "-",
+      source: "unavailable",
+    };
+  }
+
+  const seedLabel = getSeedHumanLabel(segments.documentType, segments.level, segments.disciplineCode);
+  if (seedLabel) {
+    return {
+      key,
+      label: seedLabel,
+      source: "seed",
+    };
+  }
+
+  const localLabel = overrides[key]?.trim();
+  if (localLabel) {
+    return {
+      key,
+      label: localLabel,
+      source: "local",
+    };
+  }
+
+  return {
+    key,
+    label: MISSING_HUMAN_LABEL,
+    source: "missing",
+  };
+}
+
+function getParsedSegmentLabels(file: FileRecord, humanLabelOverrides: HumanLabelOverrides = {}) {
   return [
+    getHumanFileLabel(file, humanLabelOverrides).label,
     file.parsedSegments?.phase ? PHASE_LABELS[file.parsedSegments.phase] ?? file.parsedSegments.phase : "",
     file.parsedSegments?.disciplineCode
       ? DISCIPLINE_LABELS[file.parsedSegments.disciplineCode] ?? file.parsedSegments.disciplineCode
@@ -431,7 +600,83 @@ function getParsedSegmentLabels(file: FileRecord) {
   ];
 }
 
-function buildFileSearchTokens(file: FileRecord) {
+function buildWeightedSearchFields(file: FileRecord, humanLabelOverrides: HumanLabelOverrides = {}) {
+  const humanFileLabel = getHumanFileLabel(file, humanLabelOverrides);
+  const humanLabel = humanFileLabel.source === "missing" || humanFileLabel.source === "unavailable"
+    ? ""
+    : humanFileLabel.label;
+  return [
+    { value: humanLabel, weight: 20 },
+    { value: file.fileName, weight: 14 },
+    { value: file.baseName, weight: 12 },
+    { value: file.rawSegments.join(" "), weight: 9 },
+    { value: file.parsedSegments?.documentType ?? "", weight: 8 },
+    { value: file.parsedSegments?.level ?? "", weight: 8 },
+    { value: file.parsedSegments?.disciplineCode ?? "", weight: 8 },
+    { value: file.parsedSegments?.phase ?? "", weight: 6 },
+    { value: file.parsedSegments?.drawingNumber ?? "", weight: 6 },
+    { value: file.parsedSegments?.revision ?? "", weight: 4 },
+    { value: file.parsedSegments?.status ?? "", weight: 4 },
+    { value: file.projectName, weight: 3 },
+    { value: file.projectNumber, weight: 3 },
+    { value: file.disciplineFolder, weight: 3 },
+    { value: file.sourceKey, weight: 3 },
+    { value: file.sourceLabel, weight: 3 },
+    { value: file.extension, weight: 2 },
+    { value: file.extensionLabel, weight: 2 },
+    { value: file.absolutePath, weight: 1 },
+    { value: file.folderPath, weight: 1 },
+    { value: file.invalidReason ?? "", weight: 1 },
+    ...getParsedSegmentLabels(file, humanLabelOverrides).map((value) => ({ value, weight: 5 })),
+  ];
+}
+
+function buildFileSearchTokens(file: FileRecord, humanLabelOverrides: HumanLabelOverrides = {}) {
+  return buildWeightedSearchFields(file, humanLabelOverrides).flatMap((field) => tokenizeText(field.value));
+}
+
+function getSearchTokenScore(queryToken: string, searchableToken: string, weight: number) {
+  if (searchableToken === queryToken) {
+    return weight * 4;
+  }
+
+  if (searchableToken.startsWith(queryToken)) {
+    return weight * 3;
+  }
+
+  if (searchableToken.includes(queryToken)) {
+    return weight * 2;
+  }
+
+  if (matchesSearchToken(queryToken, searchableToken)) {
+    return weight;
+  }
+
+  return 0;
+}
+
+function getSearchScore(file: FileRecord, queryTokens: string[], humanLabelOverrides: HumanLabelOverrides = {}) {
+  if (queryTokens.length === 0) {
+    return 0;
+  }
+
+  const fields = buildWeightedSearchFields(file, humanLabelOverrides);
+  return queryTokens.reduce((sum, queryToken) => {
+    const tokenScore = fields.reduce((bestScore, field) => {
+      const fieldBestScore = tokenizeText(field.value).reduce(
+        (bestFieldTokenScore, searchableToken) =>
+          Math.max(bestFieldTokenScore, getSearchTokenScore(queryToken, searchableToken, field.weight)),
+        0,
+      );
+
+      return Math.max(bestScore, fieldBestScore);
+    }, 0);
+
+    return sum + tokenScore;
+  }, 0);
+}
+
+function buildFileSearchTokensLegacy(file: FileRecord, humanLabelOverrides: HumanLabelOverrides = {}) {
   return [
     file.fileName,
     file.baseName,
@@ -454,7 +699,7 @@ function buildFileSearchTokens(file: FileRecord) {
     file.parsedSegments?.drawingNumber ?? "",
     file.parsedSegments?.revision ?? "",
     file.parsedSegments?.status ?? "",
-    ...getParsedSegmentLabels(file),
+    ...getParsedSegmentLabels(file, humanLabelOverrides),
   ].flatMap((value) => tokenizeText(value));
 }
 
@@ -515,12 +760,15 @@ function matchesDateFilters(file: FileRecord, dateFilters: DateFilterMap) {
   return true;
 }
 
-function matchesSearchCriteria(file: FileRecord, query: string) {
+function matchesSearchCriteria(file: FileRecord, query: string, humanLabelOverrides: HumanLabelOverrides = {}) {
   if (!query) {
     return true;
   }
 
-  const searchableTokens = buildFileSearchTokens(file);
+  const searchableTokens = [
+    ...buildFileSearchTokens(file, humanLabelOverrides),
+    ...buildFileSearchTokensLegacy(file, humanLabelOverrides),
+  ];
   const queryTokens = tokenizeText(normalizeText(query));
 
   return queryTokens.every((queryToken) =>

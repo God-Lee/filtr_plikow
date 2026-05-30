@@ -35,6 +35,21 @@ test("lists only projects with EDT and PDF source folders", async () => {
   }
 });
 
+test("accepts a selected folder that is already a single project", async () => {
+  const rootPath = await fs.mkdtemp(path.join(os.tmpdir(), "znajdek-single-project-"));
+
+  try {
+    await fs.mkdir(path.join(rootPath, "4. Projektowanie", "2. EDT"), { recursive: true });
+    await fs.mkdir(path.join(rootPath, "4. Projektowanie", "3. PDF"), { recursive: true });
+
+    const projectNames = await listProjects(rootPath);
+
+    assert.deepEqual(projectNames, [path.basename(rootPath)]);
+  } finally {
+    await fs.rm(rootPath, { recursive: true, force: true });
+  }
+});
+
 test("uses v3 when project naming standard JSON is missing or invalid", async () => {
   const rootPath = await fs.mkdtemp(path.join(os.tmpdir(), "znajdek-project-standard-"));
 

@@ -13,10 +13,12 @@ import type {
   DateFilterKey,
   DateFilterValue,
   DecodeSourceFile,
+  FileRecord,
   FilterColumnKey,
   NoticeTone,
   ProjectProfileExportOptions,
   ScanResult,
+  SearchAnalyticsEvent,
   SortConfig,
   SortKey,
 } from "../../app/types";
@@ -32,6 +34,8 @@ import {
   getFilteredFiles,
   getFilteredProjects,
   getFilteredFileSummaryLabel,
+  getHumanFileLabel,
+  getHumanLabelKey,
   getShouldHideExtensionFilter,
   getShouldRemovePdfExtensionOption,
   getSortedFiles,
@@ -43,12 +47,14 @@ import {
 } from "./domain";
 
 type FilterOptionMap = Record<string, string[]>;
+type HumanLabelOverrides = Record<string, string>;
 type ProjectProfileConfiguratorState = {
   projectName: string;
   projectNumber: string;
   namingStandardVersion: 3 | 4;
 };
-const VISIBLE_FILTER_COLUMNS_STORAGE_KEY = "file-filter.visibleColumnKeys";
+const VISIBLE_FILTER_COLUMNS_STORAGE_KEY = "file-filter.visibleColumnKeys.v2";
+const HUMAN_LABEL_OVERRIDES_STORAGE_KEY = "file-filter.humanLabelOverrides";
 const INITIAL_DATE_FILTERS: DateFilterMap = {
   createdAt: null,
   modifiedAt: null,
@@ -60,6 +66,26 @@ function getInitialVisibleColumnKeys() {
     return rawValue ? sanitizeVisibleColumnKeys(JSON.parse(rawValue)) : DEFAULT_VISIBLE_COLUMN_KEYS;
   } catch {
     return DEFAULT_VISIBLE_COLUMN_KEYS;
+  }
+}
+
+function getInitialHumanLabelOverrides(): HumanLabelOverrides {
+  try {
+    const rawValue = window.localStorage.getItem(HUMAN_LABEL_OVERRIDES_STORAGE_KEY);
+    const parsed = rawValue ? JSON.parse(rawValue) : {};
+
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        (entry): entry is [string, string] =>
+          typeof entry[0] === "string" && typeof entry[1] === "string" && entry[1].trim().length > 0,
+      ),
+    );
+  } catch {
+    return {};
   }
 }
 
@@ -111,9 +137,11 @@ export function useFilterWorkspace() {
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(INITIAL_EXPANDED_GROUPS);
   const [sortConfig, setSortConfig] = useState<SortConfig>({ key: "fileName", direction: "asc" });
   const [visibleColumnKeys, setVisibleColumnKeys] = useState<FilterColumnKey[]>(getInitialVisibleColumnKeys);
+  const [humanLabelOverrides, setHumanLabelOverrides] = useState<HumanLabelOverrides>(getInitialHumanLabelOverrides);
   const [selectedFileIds, setSelectedFileIds] = useState<string[]>([]);
   const projectPickerRef = useRef<HTMLDivElement | null>(null);
   const projectOptionRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const lastSearchAnalyticsSignatureRef = useRef("");
 
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const deferredProjectQuery = useDeferredValue(projectQuery);
@@ -168,6 +196,14 @@ export function useFilterWorkspace() {
   }, [visibleColumnKeys]);
 
   useEffect(() => {
+    try {
+      window.localStorage.setItem(HUMAN_LABEL_OVERRIDES_STORAGE_KEY, JSON.stringify(humanLabelOverrides));
+    } catch {
+      // Lokalne propozycje nadal działają w bieżącej sesji.
+    }
+  }, [humanLabelOverrides]);
+
+  useEffect(() => {
     if (visibleColumnKeys.includes(sortConfig.key)) {
       return;
     }
@@ -180,8 +216,8 @@ export function useFilterWorkspace() {
   const currentNamingStandardVersion = scanResult?.namingStandardVersion ?? 3;
 
   const baseMatchingFiles = useMemo(
-    () => filterFilesBySearch(scanResult?.files ?? [], deferredSearchQuery),
-    [deferredSearchQuery, namingStandardVersion, scanResult?.files],
+    () => filterFilesBySearch(scanResult?.files ?? [], deferredSearchQuery, humanLabelOverrides),
+    [deferredSearchQuery, humanLabelOverrides, namingStandardVersion, scanResult?.files],
   );
 
   const filterOptions = useMemo(
@@ -218,7 +254,10 @@ export function useFilterWorkspace() {
         : filesMatchingActiveFilters,
     [filesMatchingActiveFilters, selectedFileIdSet, showSelectedOnly],
   );
-  const sortedFiles = useMemo(() => getSortedFiles(filteredFiles, sortConfig), [filteredFiles, sortConfig]);
+  const sortedFiles = useMemo(
+    () => getSortedFiles(filteredFiles, sortConfig, deferredSearchQuery, humanLabelOverrides),
+    [deferredSearchQuery, filteredFiles, humanLabelOverrides, sortConfig],
+  );
   const filteredValidCount = useMemo(
     () => filteredFiles.filter((file) => file.isValid).length,
     [filteredFiles],
@@ -306,6 +345,123 @@ export function useFilterWorkspace() {
     const availableFileIds = new Set((scanResult?.files ?? []).map((file) => file.id));
     setSelectedFileIds((current) => current.filter((fileId) => availableFileIds.has(fileId)));
   }, [scanResult?.files]);
+
+  function buildAnalyticsBase(): Pick<SearchAnalyticsEvent, "projectName" | "projectNumber" | "namingStandardVersion"> {
+    return {
+      projectName: scanResult?.projectName,
+      projectNumber: scanResult?.files[0]?.projectNumber ?? "",
+      namingStandardVersion: scanResult?.namingStandardVersion,
+    };
+  }
+
+  function logAnalyticsEvent(event: SearchAnalyticsEvent) {
+    void fileFilterApi.logSearchAnalyticsEvent({
+      ...buildAnalyticsBase(),
+      ...event,
+      timestamp: new Date().toISOString(),
+    }).catch(() => undefined);
+  }
+
+  function getActiveFilterPayload() {
+    return Object.fromEntries(
+      Object.entries(filters).filter(([, values]) => Array.isArray(values) && values.length > 0),
+    );
+  }
+
+  function normalizePathForAnalytics(value: string) {
+    return value.replace(/\\/g, "/");
+  }
+
+  function getProjectRelativePath(value: string) {
+    if (!scanResult?.projectPath) {
+      return normalizePathForAnalytics(value);
+    }
+
+    const targetPath = normalizePathForAnalytics(value);
+    const projectPath = normalizePathForAnalytics(scanResult.projectPath).replace(/\/$/, "");
+    const prefix = `${projectPath}/`;
+
+    return targetPath.startsWith(prefix) ? targetPath.slice(prefix.length) : targetPath;
+  }
+
+  function getFileAnalyticsPayload(file: FileRecord) {
+    return {
+      fileName: file.fileName,
+      relativePath: getProjectRelativePath(file.absolutePath),
+      folderPath: getProjectRelativePath(file.folderPath),
+      sourceKey: file.sourceKey,
+      sourceLabel: file.sourceLabel,
+      disciplineFolder: file.disciplineFolder,
+      extension: file.extension,
+      isValid: file.isValid,
+      invalidReason: file.invalidReason,
+      rawSegments: file.rawSegments,
+      parsedSegments: file.parsedSegments,
+      humanLabel: getHumanFileLabel(file, humanLabelOverrides).label,
+    };
+  }
+
+  useEffect(() => {
+    if (!scanResult) {
+      return;
+    }
+
+    const query = deferredSearchQuery.trim();
+    if (!query) {
+      return;
+    }
+
+    const signature = JSON.stringify({
+      query,
+      projectName: scanResult.projectName,
+      filters,
+      dateFilters,
+      showInvalidOnly,
+      showValidOnly,
+      showSelectedOnly,
+      resultCount: filteredFiles.length,
+    });
+
+    const timeoutId = window.setTimeout(() => {
+      if (lastSearchAnalyticsSignatureRef.current === signature) {
+        return;
+      }
+
+      lastSearchAnalyticsSignatureRef.current = signature;
+      logAnalyticsEvent({
+        kind: "search",
+        query,
+        filters: getActiveFilterPayload(),
+        dateFilters,
+        mode: {
+          showInvalidOnly,
+          showValidOnly,
+          showSelectedOnly,
+        },
+        resultCounts: {
+          matchingSearch: baseMatchingFiles.length,
+          matchingFilters: filteredFiles.length,
+          valid: filteredValidCount,
+          invalid: filteredInvalidCount,
+        },
+        interpretedChips: [],
+      });
+    }, 900);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [
+    baseMatchingFiles.length,
+    dateFilters,
+    deferredSearchQuery,
+    filteredFiles.length,
+    filteredInvalidCount,
+    filteredValidCount,
+    filters,
+    scanResult,
+    showInvalidOnly,
+    showSelectedOnly,
+    showValidOnly,
+  ]);
 
   async function handleChooseRoot() {
     dismissReportMessage();
@@ -651,6 +807,98 @@ export function useFilterWorkspace() {
     setProjectQuery(value);
   }
 
+  async function handleOpenFile(file: FileRecord) {
+    logAnalyticsEvent({
+      kind: "open-file",
+      query: searchQuery.trim(),
+      file: getFileAnalyticsPayload(file),
+    });
+    await fileFilterApi.openProjectFile(file.absolutePath);
+  }
+
+  async function handleShowInFolder(file: FileRecord) {
+    logAnalyticsEvent({
+      kind: "show-in-folder",
+      query: searchQuery.trim(),
+      file: getFileAnalyticsPayload(file),
+    });
+    await fileFilterApi.showProjectItemInFolder(file.absolutePath);
+  }
+
+  function logDecodeSelectedAction() {
+    if (!scanResult || selectedFileIds.length === 0) {
+      return;
+    }
+
+    const selectedIdSet = new Set(selectedFileIds);
+    const files = scanResult.files.filter((file) => selectedIdSet.has(file.id)).map(getFileAnalyticsPayload);
+    logAnalyticsEvent({
+      kind: "decode-selected",
+      query: searchQuery.trim(),
+      files,
+      selectedCount: files.length,
+    });
+  }
+
+  function handleSearchFeedback(value: "up" | "down") {
+    const query = searchQuery.trim();
+    if (!query) {
+      return;
+    }
+
+    const comment =
+      value === "down"
+        ? window.prompt("Co było nie tak z wynikami? Możesz zostawić puste.")?.trim() ?? ""
+        : "";
+
+    logAnalyticsEvent({
+      kind: "search-feedback",
+      query,
+      rating: value,
+      comment,
+      filters: getActiveFilterPayload(),
+      resultCounts: {
+        matchingSearch: baseMatchingFiles.length,
+        matchingFilters: filteredFiles.length,
+        valid: filteredValidCount,
+        invalid: filteredInvalidCount,
+      },
+    });
+  }
+
+  function handleHumanLabelSuggestion(file: FileRecord) {
+    const labelKey = getHumanLabelKey(file);
+    if (!labelKey || !file.parsedSegments) {
+      return;
+    }
+
+    const currentLabel = getHumanFileLabel(file, humanLabelOverrides).source === "missing"
+      ? ""
+      : getHumanFileLabel(file, humanLabelOverrides).label;
+    const suggestion = window.prompt("Jak pokazać ten typ pliku po ludzku?", currentLabel)?.trim();
+    if (!suggestion) {
+      return;
+    }
+
+    const comment = window.prompt("Komentarz do propozycji? Możesz zostawić puste.")?.trim() ?? "";
+    setHumanLabelOverrides((current) => ({
+      ...current,
+      [labelKey]: suggestion,
+    }));
+    logAnalyticsEvent({
+      kind: "human-label-suggestion",
+      labelKey,
+      suggestion,
+      comment,
+      combination: {
+        disciplineCode: file.parsedSegments.disciplineCode,
+        documentType: file.parsedSegments.documentType,
+        level: file.parsedSegments.level,
+      },
+      sourceFile: getFileAnalyticsPayload(file),
+    });
+  }
+
   return {
     activeFilterCount,
     clearFilters,
@@ -673,7 +921,11 @@ export function useFilterWorkspace() {
     handleProjectSelect,
     handleProjectQueryChange,
     handleRefreshCurrentProject,
+    handleHumanLabelSuggestion,
+    handleOpenFile,
     handleSearchQueryChange,
+    handleSearchFeedback,
+    handleShowInFolder,
     filteredInvalidCount,
     filteredValidCount,
     highlightedProjectIndex,
@@ -720,5 +972,7 @@ export function useFilterWorkspace() {
     visibleFavoriteProjects,
     visibleFilterGroups,
     clearSelectedFiles,
+    humanLabelOverrides,
+    logDecodeSelectedAction,
   };
 }

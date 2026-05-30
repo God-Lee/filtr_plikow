@@ -1,6 +1,7 @@
-const { dialog, ipcMain, shell } = require("electron");
+const { app, dialog, ipcMain, shell } = require("electron");
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { appendAnalyticsEvent } = require("./analytics.cjs");
 const { copyNamingFiles, listNamingFiles } = require("./naming.cjs");
 const { loadDecodingDictionary } = require("./decoding-config.cjs");
 const { exportProjectProfile } = require("./project-profile.cjs");
@@ -147,6 +148,14 @@ function registerIpcHandlers() {
   ipcMain.handle("projects:exportProfile", async (_event, projectName, options) => {
     const settings = await loadSettings();
     return exportProjectProfile(settings.projectsRoot, projectName, options);
+  });
+  ipcMain.handle("analytics:log", async (_event, event) => {
+    const settings = await loadSettings();
+    return appendAnalyticsEvent({
+      event,
+      projectsRoot: settings.projectsRoot,
+      userDataPath: app.getPath("userData"),
+    });
   });
   ipcMain.handle("decoding:getDictionary", async () => loadDecodingDictionary());
   ipcMain.handle("dialog:chooseDirectory", async (_event, title) => chooseDirectory(title));

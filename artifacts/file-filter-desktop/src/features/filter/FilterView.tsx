@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { fileFilterApi } from "../../app/api";
 import type { ProjectProfileExportOptions } from "../../app/types";
 import { FilterControls } from "./components/FilterControls";
 import { FiltersPanel } from "./components/FiltersPanel";
@@ -139,11 +138,14 @@ export function FilterView({ onDecodeSelected, workspace }: FilterViewProps) {
       onFavoriteToggle={() => void workspace.handleFavoriteToggle()}
       onProjectQueryChange={workspace.setProjectQuery}
       onProjectSelect={(project) => void workspace.handleProjectSelect(project)}
+      onSearchFeedback={workspace.handleSearchFeedback}
+      onSearchQueryChange={workspace.setSearchQuery}
       projectOptionRefs={workspace.projectOptionRefs}
       projectPickerOpen={workspace.projectPickerOpen}
       projectPickerRef={workspace.projectPickerRef}
       projectQuery={workspace.projectQuery}
       projectsRoot={workspace.projectsRoot}
+      searchQuery={workspace.searchQuery}
       selectedProject={workspace.selectedProject}
       selectedProjectIsFavorite={workspace.selectedProjectIsFavorite}
       setHighlightedProjectIndex={workspace.setHighlightedProjectIndex}
@@ -191,8 +193,6 @@ export function FilterView({ onDecodeSelected, workspace }: FilterViewProps) {
             filters={workspace.filters}
             invalidCount={workspace.filteredInvalidCount}
             invalidCountTooltip={workspace.invalidCountTooltip}
-            onSearchQueryChange={workspace.setSearchQuery}
-            searchQuery={workspace.searchQuery}
             setExpandedGroups={workspace.setExpandedGroups}
             showInvalidOnly={workspace.showInvalidOnly}
             totalFiles={workspace.sortedFiles.length}
@@ -209,13 +209,15 @@ export function FilterView({ onDecodeSelected, workspace }: FilterViewProps) {
         <ResultsTable
           compactMode={workspace.compactMode}
           dateFilters={workspace.dateFilters}
+          humanLabelOverrides={workspace.humanLabelOverrides}
           onClearSelection={workspace.clearSelectedFiles}
           onDecodeSelected={onDecodeSelected}
-          onOpenFile={(targetPath) => void fileFilterApi.openProjectFile(targetPath)}
+          onHumanLabelSuggestion={workspace.handleHumanLabelSuggestion}
+          onOpenFile={(file) => void workspace.handleOpenFile(file)}
           onRefreshProject={() => void workspace.handleRefreshCurrentProject()}
           onSearchQueryChange={workspace.setSearchQuery}
           onSetDateFilter={workspace.setDateFilter}
-          onShowInFolder={(targetPath) => void fileFilterApi.showProjectItemInFolder(targetPath)}
+          onShowInFolder={(file) => void workspace.handleShowInFolder(file)}
           onToggleColumnVisibility={workspace.toggleColumnVisibility}
           onToggleCompactMode={(compactMode) => void workspace.handleCompactModeToggle(compactMode)}
           onToggleSelectedOnly={workspace.toggleSelectedOnly}

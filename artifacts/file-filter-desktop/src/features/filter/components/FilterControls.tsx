@@ -7,11 +7,14 @@ type FilterControlsProps = {
   onFavoriteToggle: () => void;
   onProjectQueryChange: (value: string) => void;
   onProjectSelect: (project: string) => void;
+  onSearchFeedback: (value: "up" | "down") => void;
+  onSearchQueryChange: (value: string) => void;
   projectOptionRefs: MutableRefObject<Record<string, HTMLButtonElement | null>>;
   projectPickerOpen: boolean;
   projectPickerRef: RefObject<HTMLDivElement | null>;
   projectQuery: string;
   projectsRoot: string;
+  searchQuery: string;
   selectedProject: string;
   selectedProjectIsFavorite: boolean;
   setHighlightedProjectIndex: (updater: number | ((current: number) => number)) => void;
@@ -25,23 +28,51 @@ export function FilterControls({
   onFavoriteToggle,
   onProjectQueryChange,
   onProjectSelect,
+  onSearchFeedback,
+  onSearchQueryChange,
   projectOptionRefs,
   projectPickerOpen,
   projectPickerRef,
   projectQuery,
   projectsRoot,
+  searchQuery,
   selectedProject,
   selectedProjectIsFavorite,
   setHighlightedProjectIndex,
   setProjectPickerOpen,
 }: FilterControlsProps) {
+  const fileSearchMode = Boolean(selectedProject) && !projectPickerOpen;
+  const inputValue = fileSearchMode ? searchQuery : projectQuery;
+
   return (
     <section className="controls-layout">
       <div className="project-bar">
         <div className="field project-picker-field" ref={projectPickerRef}>
           <div className="project-field-header">
-            <span>Projekt</span>
+            <span>{fileSearchMode ? "Szukaj" : "Projekt"}</span>
             <div className="project-field-actions">
+              {fileSearchMode && searchQuery.trim() ? (
+                <>
+                  <button
+                    type="button"
+                    className="favorite-toggle"
+                    onClick={() => onSearchFeedback("up")}
+                    aria-label="Wyniki wyszukiwania są trafne"
+                    data-tooltip="Wyniki trafne"
+                  >
+                    👍
+                  </button>
+                  <button
+                    type="button"
+                    className="favorite-toggle"
+                    onClick={() => onSearchFeedback("down")}
+                    aria-label="Wyniki wyszukiwania są nietrafne"
+                    data-tooltip="Wyniki nietrafne"
+                  >
+                    👎
+                  </button>
+                </>
+              ) : null}
               <button
                 type="button"
                 className={`favorite-toggle ${selectedProjectIsFavorite ? "active" : ""}`}
@@ -55,18 +86,29 @@ export function FilterControls({
           </div>
           <div className={`project-picker ${projectPickerOpen ? "open" : ""}`}>
             <input
-              value={projectQuery}
+              value={inputValue}
               onFocus={() => {
-                setProjectPickerOpen(true);
-                onProjectQueryChange("");
-                setHighlightedProjectIndex(-1);
+                if (!fileSearchMode) {
+                  setProjectPickerOpen(true);
+                  onProjectQueryChange("");
+                  setHighlightedProjectIndex(-1);
+                }
               }}
               onChange={(event) => {
+                if (fileSearchMode) {
+                  onSearchQueryChange(event.target.value);
+                  return;
+                }
+
                 onProjectQueryChange(event.target.value);
                 setProjectPickerOpen(true);
                 setHighlightedProjectIndex(-1);
               }}
               onKeyDown={(event) => {
+                if (fileSearchMode) {
+                  return;
+                }
+
                 if (event.key === "Escape") {
                   setProjectPickerOpen(false);
                   onProjectQueryChange(selectedProject);
@@ -107,7 +149,7 @@ export function FilterControls({
                   void onProjectSelect(projectToSelect);
                 }
               }}
-              placeholder="Wybierz lub wyszukaj projekt"
+              placeholder={fileSearchMode ? "Szukaj plików..." : "Wybierz lub wyszukaj projekt"}
               disabled={!projectsRoot || loadingProjects}
             />
             <button
@@ -115,6 +157,13 @@ export function FilterControls({
               className="project-picker-toggle"
               onClick={() => {
                 if (!projectsRoot || loadingProjects) {
+                  return;
+                }
+
+                if (fileSearchMode) {
+                  setProjectPickerOpen(true);
+                  onProjectQueryChange("");
+                  setHighlightedProjectIndex(-1);
                   return;
                 }
 
@@ -127,10 +176,17 @@ export function FilterControls({
                   return next;
                 });
               }}
-              aria-label={projectPickerOpen ? "Zwiń listę projektów" : "Rozwiń listę projektów"}
+              aria-label={
+                fileSearchMode
+                  ? "Zmień projekt"
+                  : projectPickerOpen
+                    ? "Zwiń listę projektów"
+                    : "Rozwiń listę projektów"
+              }
+              data-tooltip={fileSearchMode ? "Zmień projekt" : undefined}
               disabled={!projectsRoot || loadingProjects}
             >
-              ▾
+              {fileSearchMode ? "↔" : "▾"}
             </button>
 
             {projectPickerOpen ? (
