@@ -4,6 +4,7 @@ const path = require("node:path");
 const { appendAnalyticsEvent } = require("./analytics.cjs");
 const { copyNamingFiles, listNamingFiles } = require("./naming.cjs");
 const { loadDecodingDictionary } = require("./decoding-config.cjs");
+const { exportMissingHumanLabelsWorkbook } = require("./missing-human-labels.cjs");
 const { exportProjectProfile } = require("./project-profile.cjs");
 const { listProjects, scanProject } = require("./projects.cjs");
 const { chooseDirectory, exportInvalidFilesReport } = require("./report.cjs");
@@ -160,6 +161,10 @@ function registerIpcHandlers() {
   ipcMain.handle("decoding:getDictionary", async () => loadDecodingDictionary());
   ipcMain.handle("dialog:chooseDirectory", async (_event, title) => chooseDirectory(title));
   ipcMain.handle("report:exportInvalidFiles", async (_event, files) => exportInvalidFilesReport(files));
+  ipcMain.handle("report:exportMissingHumanLabels", async () => {
+    const settings = await loadSettings();
+    return exportMissingHumanLabelsWorkbook(settings.projectsRoot);
+  });
   ipcMain.handle("naming:listFiles", async (_event, folderPath) => listNamingFiles(folderPath));
   ipcMain.handle("naming:copyFiles", async (_event, items) => copyNamingFiles(items));
   ipcMain.handle("shell:openFile", async (_event, targetPath) =>

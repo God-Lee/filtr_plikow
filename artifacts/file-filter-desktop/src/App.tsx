@@ -194,12 +194,17 @@ function AppReady() {
                 {activeView === "filter" ? (
                   <FilterHeroMenu
                     canExportReport={Boolean(workspace.scanResult && (workspace.scanResult.invalidCount ?? 0) > 0 && !workspace.exportingInvalidReport)}
+                    canExportMissingHumanLabels={Boolean(standardAdminMode && workspace.projectsRoot && !workspace.exportingMissingHumanLabels)}
                     canExportProjectProfile={Boolean(workspace.selectedProject && !workspace.exportingProjectProfile)}
                     exportLabel={workspace.exportingInvalidReport ? "Eksportowanie raportu..." : "Raport plików"}
+                    exportMissingHumanLabelsLabel={
+                      workspace.exportingMissingHumanLabels ? "Eksportowanie braków..." : "Braki opisów po ludzku"
+                    }
                     exportProjectProfileLabel={
                       workspace.exportingProjectProfile ? "Eksportowanie profilu..." : "Profil JSON dla Plikonazywacza"
                     }
                     onChooseRoot={() => void workspace.handleChooseRoot()}
+                    onExportMissingHumanLabels={() => void workspace.handleExportMissingHumanLabelsWorkbook()}
                     onExportReport={() => void workspace.handleExportInvalidFilesReport()}
                     onExportProjectProfile={() => void workspace.handleExportProjectProfile()}
                   />

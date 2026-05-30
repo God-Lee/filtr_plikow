@@ -9,6 +9,7 @@ import type {
   SortConfig,
   SortKey,
 } from "../../app/types";
+import humanSearchDictionary from "../../../shared/human-search-dictionary.json";
 import { getNamingStandardSnapshot, subscribeNamingStandard } from "../../app/standard-config";
 import { getFilteredFileCountLabel, getGenericFileCountLabel } from "../../app/utils/polish";
 import { matchesSearchToken, normalizeText, tokenizeText } from "../../app/utils/text";
@@ -454,45 +455,62 @@ export type HumanFileLabel = {
 
 const MISSING_HUMAN_LABEL = "Nie wiem co tu pokazać 😕";
 
-const DOCUMENT_TYPE_HUMAN_LABELS: Record<string, string> = {
-  CSE: "Przekrój",
-  DET: "Detal",
-  ELE: "Elewacje",
-  ROG: "Rzut",
-  RPO: "Rzut posadzek",
-  RSU: "Rzut sufitów",
-  ZST: "Zestawienie",
+type SearchDictionaryEntry = {
+  label?: string;
+  aliases?: string[];
 };
 
-const DISCIPLINE_HUMAN_LABELS: Record<string, string> = {
-  AK: "Architektura krajobrazu",
-  AR: "Architektura",
-  AW: "Projekt wnętrz",
-  CR: "Koordynacja",
-  DR: "Drogowa",
-  EL: "Instalacje elektryczne",
-  ET: "Instalacje teletechniczne",
-  GE: "Geodezja",
-  GT: "Geotechnika / geologia",
-  KF: "Konstrukcja fundamentów",
-  KO: "Konstrukcja",
-  KP: "Konstrukcja pali",
-  KW: "Konstrukcja wiązarów",
-  PO: "Pożarowe ogólne",
-  PS: "SSP, DSO",
-  SA: "Instalacje sanitarne",
-  SD: "Instalacje wodociągowe",
-  SG: "Instalacja gazowa",
-  SK: "Instalacja kanalizacyjna",
-  SO: "Instalacje ogrzewania",
-  SW: "Wentylacja i klimatyzacja",
-  TK: "Technologia kuchni",
-  XX: "Wiele branż",
+type SearchDictionaryCombinationEntry = {
+  displayLabel?: string;
+  aliases?: string[];
 };
+
+type SearchDictionarySection = Record<string, SearchDictionaryEntry>;
+
+type SearchDictionary = {
+  codeAliases?: Record<string, SearchDictionarySection | undefined>;
+  combinationOverrides?: Record<string, SearchDictionaryCombinationEntry | undefined>;
+};
+
+const HUMAN_SEARCH_DICTIONARY = humanSearchDictionary as SearchDictionary;
+
+function getDictionaryCodeEntry(sectionKey: string, code: string | null | undefined) {
+  if (!code) {
+    return null;
+  }
+
+  return HUMAN_SEARCH_DICTIONARY.codeAliases?.[sectionKey]?.[code] ?? null;
+}
+
+function getDictionaryCombinationEntry(key: string | null) {
+  if (!key) {
+    return null;
+  }
+
+  return HUMAN_SEARCH_DICTIONARY.combinationOverrides?.[key] ?? null;
+}
+
+function getDictionaryCodeLabel(sectionKey: string, code: string | null | undefined) {
+  return getDictionaryCodeEntry(sectionKey, code)?.label?.trim() ?? "";
+}
+
+function getDictionarySearchValues(sectionKey: string, code: string | null | undefined) {
+  const entry = getDictionaryCodeEntry(sectionKey, code);
+  if (!entry) {
+    return [];
+  }
+
+  return [entry.label, ...(entry.aliases ?? [])].filter((value): value is string => Boolean(value?.trim()));
+}
 
 function getLevelHumanLabel(documentType: string, level: string) {
   if (level === "XX") {
     return "";
+  }
+
+  const dictionaryLabel = getDictionaryCodeLabel("levels", level);
+  if (dictionaryLabel) {
+    return dictionaryLabel;
   }
 
   if (level === "P0") {
@@ -521,8 +539,8 @@ function getLevelHumanLabel(documentType: string, level: string) {
 }
 
 function getSeedHumanLabel(documentType: string, level: string, disciplineCode: string) {
-  const typeLabel = DOCUMENT_TYPE_HUMAN_LABELS[documentType];
-  const disciplineLabel = DISCIPLINE_HUMAN_LABELS[disciplineCode] ?? DISCIPLINE_LABELS[disciplineCode];
+  const typeLabel = getDictionaryCodeLabel("documentTypes", documentType);
+  const disciplineLabel = getDictionaryCodeLabel("disciplines", disciplineCode) || DISCIPLINE_LABELS[disciplineCode];
 
   if (!typeLabel || !disciplineLabel) {
     return null;
@@ -554,6 +572,15 @@ export function getHumanFileLabel(file: FileRecord, overrides: HumanLabelOverrid
     };
   }
 
+  const combinationLabel = getDictionaryCombinationEntry(key)?.displayLabel?.trim();
+  if (combinationLabel) {
+    return {
+      key,
+      label: combinationLabel,
+      source: "seed",
+    };
+  }
+
   const seedLabel = getSeedHumanLabel(segments.documentType, segments.level, segments.disciplineCode);
   if (seedLabel) {
     return {
@@ -577,6 +604,26 @@ export function getHumanFileLabel(file: FileRecord, overrides: HumanLabelOverrid
     label: MISSING_HUMAN_LABEL,
     source: "missing",
   };
+}
+
+function getDictionarySearchLabels(file: FileRecord) {
+  const segments = file.parsedSegments;
+  const key = getHumanLabelKey(file);
+  const combination = getDictionaryCombinationEntry(key);
+
+  if (!segments) {
+    return [];
+  }
+
+  return [
+    combination?.displayLabel,
+    ...(combination?.aliases ?? []),
+    ...getDictionarySearchValues("phases", segments.phase),
+    ...getDictionarySearchValues("disciplines", segments.disciplineCode),
+    ...getDictionarySearchValues("documentTypes", segments.documentType),
+    ...getDictionarySearchValues("levels", segments.level),
+    ...getDictionarySearchValues("statuses", segments.status),
+  ].filter((value): value is string => Boolean(value?.trim()));
 }
 
 function getParsedSegmentLabels(file: FileRecord, humanLabelOverrides: HumanLabelOverrides = {}) {
@@ -626,6 +673,7 @@ function buildWeightedSearchFields(file: FileRecord, humanLabelOverrides: HumanL
     { value: file.folderPath, weight: 1 },
     { value: file.invalidReason ?? "", weight: 1 },
     ...getParsedSegmentLabels(file, humanLabelOverrides).map((value) => ({ value, weight: 5 })),
+    ...getDictionarySearchLabels(file).map((value) => ({ value, weight: 9 })),
   ];
 }
 

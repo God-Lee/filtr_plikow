@@ -131,6 +131,7 @@ export function useFilterWorkspace() {
   const [reportMessage, setReportMessage] = useState("");
   const [reportMessageType, setReportMessageType] = useState<Exclude<NoticeTone, "muted">>("success");
   const [exportingInvalidReport, setExportingInvalidReport] = useState(false);
+  const [exportingMissingHumanLabels, setExportingMissingHumanLabels] = useState(false);
   const [exportingProjectProfile, setExportingProjectProfile] = useState(false);
   const [projectProfileConfigurator, setProjectProfileConfigurator] =
     useState<ProjectProfileConfiguratorState | null>(null);
@@ -809,6 +810,39 @@ export function useFilterWorkspace() {
     setSearchQuery(value);
   }
 
+  async function handleExportMissingHumanLabelsWorkbook() {
+    if (!projectsRoot) {
+      setReportMessageType("error");
+      setReportMessage("Najpierw wybierz folder ESP - Realizacje.");
+      return;
+    }
+
+    setExportingMissingHumanLabels(true);
+    setErrorMessage("");
+    dismissReportMessage();
+
+    try {
+      const result = await fileFilterApi.exportMissingHumanLabelsWorkbook();
+      if (!result.saved) {
+        if (result.missingFileCount === 0) {
+          setReportMessageType("success");
+          setReportMessage(`Przeskanowano ${result.projectCount} projektów. Nie znaleziono brakujących opisów.`);
+        }
+        return;
+      }
+
+      setReportMessageType("success");
+      setReportMessage(
+        `Eksport brakujących opisów zapisano: ${result.reportPath}. Liczba plików: ${result.missingFileCount}.`,
+      );
+    } catch (error) {
+      setReportMessageType("error");
+      setReportMessage(error instanceof Error ? error.message : "Nie udało się wyeksportować brakujących opisów.");
+    } finally {
+      setExportingMissingHumanLabels(false);
+    }
+  }
+
   function handleProjectQueryChange(value: string) {
     dismissReportMessage();
     setProjectQuery(value);
@@ -941,6 +975,7 @@ export function useFilterWorkspace() {
     errorMessage,
     expandedGroups,
     exportingInvalidReport,
+    exportingMissingHumanLabels,
     exportingProjectProfile,
     filteredProjects,
     filterOptions,
@@ -948,6 +983,7 @@ export function useFilterWorkspace() {
     handleChooseRoot,
     handleCompactModeToggle,
     handleExportInvalidFilesReport,
+    handleExportMissingHumanLabelsWorkbook,
     handleExportProjectProfile,
     handleCancelProjectProfileExport,
     handleConfirmProjectProfileExport,

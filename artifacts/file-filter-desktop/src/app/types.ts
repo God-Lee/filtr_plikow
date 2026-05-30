@@ -337,6 +337,13 @@ export type ProjectProfileExportResult = {
   profilePath: string | null;
 };
 
+export type MissingHumanLabelsExportResult = {
+  saved: boolean;
+  reportPath: string | null;
+  projectCount: number;
+  missingFileCount: number;
+};
+
 export type ProjectProfileExportOptions = {
   buildingMode?: "single" | "multi";
   buildingCount?: number;
@@ -392,6 +399,7 @@ export interface FileFilterApi {
     projectName: string,
     options?: ProjectProfileExportOptions,
   ) => Promise<ProjectProfileExportResult>;
+  exportMissingHumanLabelsWorkbook: () => Promise<MissingHumanLabelsExportResult>;
   getDecodingDictionary: () => Promise<DecodingDictionary>;
   chooseDirectory: (title: string) => Promise<string | null>;
   listNamingFiles: (folderPath: string) => Promise<NamingFilesResult>;

@@ -14,10 +14,13 @@ type HeroMenuProps = {
 
 type FilterHeroMenuProps = {
   canExportReport: boolean;
+  canExportMissingHumanLabels: boolean;
   canExportProjectProfile: boolean;
   exportLabel: string;
+  exportMissingHumanLabelsLabel: string;
   exportProjectProfileLabel: string;
   onChooseRoot: () => void;
+  onExportMissingHumanLabels: () => void;
   onExportReport: () => void;
   onExportProjectProfile: () => void;
 };
@@ -88,26 +91,38 @@ function HeroMenu({ expandedAriaLabel, collapsedAriaLabel, items }: HeroMenuProp
 
 export function FilterHeroMenu({
   canExportReport,
+  canExportMissingHumanLabels,
   canExportProjectProfile,
   exportLabel,
+  exportMissingHumanLabelsLabel,
   exportProjectProfileLabel,
   onChooseRoot,
+  onExportMissingHumanLabels,
   onExportReport,
   onExportProjectProfile,
 }: FilterHeroMenuProps) {
+  const items: HeroMenuItem[] = [
+    { label: "Wybierz folder źródłowy", onSelect: onChooseRoot },
+    { label: exportLabel, onSelect: onExportReport, disabled: !canExportReport },
+    {
+      label: exportProjectProfileLabel,
+      onSelect: onExportProjectProfile,
+      disabled: !canExportProjectProfile,
+    },
+  ];
+
+  if (canExportMissingHumanLabels) {
+    items.push({
+      label: exportMissingHumanLabelsLabel,
+      onSelect: onExportMissingHumanLabels,
+    });
+  }
+
   return (
     <HeroMenu
       expandedAriaLabel="Zwiń menu filtra"
       collapsedAriaLabel="Rozwiń menu filtra"
-      items={[
-        { label: "Wybierz folder źródłowy", onSelect: onChooseRoot },
-        { label: exportLabel, onSelect: onExportReport, disabled: !canExportReport },
-        {
-          label: exportProjectProfileLabel,
-          onSelect: onExportProjectProfile,
-          disabled: !canExportProjectProfile,
-        },
-      ]}
+      items={items}
     />
   );
 }

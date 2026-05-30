@@ -1,0 +1,144 @@
+{
+  "schemaVersion": 1,
+  "codeAliases": {
+    "disciplines": {
+      "AK": {
+        "label": "Architektura krajobrazu",
+        "aliases": ["architektura krajobrazu", "teren", "zieleń"]
+      },
+      "AR": {
+        "label": "Architektura",
+        "aliases": ["architektura", "arch"]
+      },
+      "AW": {
+        "label": "Projekt wnętrz",
+        "aliases": ["wnętrza", "projekt wnętrz"]
+      },
+      "CR": {
+        "label": "Koordynacja",
+        "aliases": ["koordynacja", "międzybranżowe"]
+      },
+      "DR": {
+        "label": "Drogowa",
+        "aliases": ["drogi", "drogowa"]
+      },
+      "EL": {
+        "label": "Instalacje elektryczne",
+        "aliases": ["elektryka", "instalacje elektryczne"]
+      },
+      "ET": {
+        "label": "Instalacje teletechniczne",
+        "aliases": ["teletechnika", "teletechniczne"]
+      },
+      "GE": {
+        "label": "Geodezja",
+        "aliases": ["geodezja"]
+      },
+      "GT": {
+        "label": "Geotechnika / geologia",
+        "aliases": ["geotechnika", "geologia"]
+      },
+      "KF": {
+        "label": "Konstrukcja fundamentów",
+        "aliases": ["fundamenty", "konstrukcja fundamentów"]
+      },
+      "KO": {
+        "label": "Konstrukcja",
+        "aliases": ["konstrukcja"]
+      },
+      "KP": {
+        "label": "Konstrukcja pali",
+        "aliases": ["pale", "konstrukcja pali"]
+      },
+      "KW": {
+        "label": "Konstrukcja wiązarów",
+        "aliases": ["wiązary", "konstrukcja wiązarów"]
+      },
+      "PO": {
+        "label": "Pożarowe ogólne",
+        "aliases": ["pożarowe", "ppoż"]
+      },
+      "PS": {
+        "label": "SSP, DSO",
+        "aliases": ["ssp", "dso", "pożarówka"]
+      },
+      "SA": {
+        "label": "Instalacje sanitarne",
+        "aliases": ["sanitarne", "instalacje sanitarne"]
+      },
+      "SD": {
+        "label": "Instalacje wodociągowe",
+        "aliases": ["woda", "wodociągowe"]
+      },
+      "SG": {
+        "label": "Instalacja gazowa",
+        "aliases": ["gaz", "gazowa"]
+      },
+      "SK": {
+        "label": "Instalacja kanalizacyjna",
+        "aliases": ["kanalizacja", "kanalizacyjna"]
+      },
+      "SO": {
+        "label": "Instalacje ogrzewania",
+        "aliases": ["ogrzewanie", "co"]
+      },
+      "SW": {
+        "label": "Wentylacja i klimatyzacja",
+        "aliases": ["wentylacja", "klimatyzacja", "hvac"]
+      },
+      "TK": {
+        "label": "Technologia kuchni",
+        "aliases": ["technologia kuchni", "kuchnia"]
+      },
+      "XX": {
+        "label": "Wiele branż",
+        "aliases": ["wiele branż", "nie dotyczy"]
+      }
+    },
+    "documentTypes": {
+      "CSE": {
+        "label": "Przekrój",
+        "aliases": ["przekrój", "przekroje"]
+      },
+      "DET": {
+        "label": "Detal",
+        "aliases": ["detal", "szczegół"]
+      },
+      "ELE": {
+        "label": "Elewacje",
+        "aliases": ["elewacja", "elewacje"]
+      },
+      "ROG": {
+        "label": "Rzut",
+        "aliases": ["rzut", "rzut ogólny"]
+      },
+      "RPO": {
+        "label": "Rzut posadzek",
+        "aliases": ["rzut posadzek", "posadzki"]
+      },
+      "RSU": {
+        "label": "Rzut sufitów",
+        "aliases": ["rzut sufitów", "sufity"]
+      },
+      "ZST": {
+        "label": "Zestawienie",
+        "aliases": ["zestawienie", "tabela"]
+      }
+    },
+    "levels": {
+      "P0": {
+        "label": "parteru",
+        "aliases": ["parter", "parteru"]
+      },
+      "D0": {
+        "label": "dachu",
+        "aliases": ["dach", "dachu"]
+      },
+      "XX": {
+        "label": "",
+        "aliases": ["wiele poziomów", "nie dotyczy"]
+      }
+    }
+  },
+  "combinationOverrides": {}
+}

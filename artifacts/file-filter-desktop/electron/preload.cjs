@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld("fileFilterApi", {
   getDecodingDictionary: () => ipcRenderer.invoke("decoding:getDictionary"),
   chooseDirectory: (title) => ipcRenderer.invoke("dialog:chooseDirectory", title),
   exportInvalidFilesReport: (files) => ipcRenderer.invoke("report:exportInvalidFiles", files),
+  exportMissingHumanLabelsWorkbook: () => ipcRenderer.invoke("report:exportMissingHumanLabels"),
   logSearchAnalyticsEvent: (event) => ipcRenderer.invoke("analytics:log", event),
   listNamingFiles: (folderPath) => ipcRenderer.invoke("naming:listFiles", folderPath),
   copyNamingFiles: (items) => ipcRenderer.invoke("naming:copyFiles", items),

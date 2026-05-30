@@ -171,6 +171,39 @@ Użytkownik ma móc:
 - Efekt:
   mniej ręcznego sprawdzania i mniej niepewności po zakończeniu zadania.
 
+### T-012 Dodać panel słownika wyszukiwania
+
+- Status: propozycja
+- Cel workflow: administrator ma aktualizować opisy i aliasy kodów bez ręcznego edytowania plików konfiguracyjnych.
+- Problem:
+  eksport XLSX pomaga zebrać braki, ale docelowo obsługa słownika powinna być możliwa bez pośredniego pliku roboczego.
+- Kierunek:
+  dodać panel administracyjny do przeglądania, zatwierdzania i publikowania zmian w słowniku `Po ludzku` oraz aliasach wyszukiwania.
+- Efekt:
+  łatwiejsze utrzymanie wyszukiwarki dopasowanej do firmowego języka.
+
+### T-013 Aktualizować słownik bez wydawania aplikacji
+
+- Status: propozycja
+- Cel workflow: nowe aliasy wyszukiwania mają trafiać do użytkowników szybciej niż pełna aktualizacja programu.
+- Problem:
+  słownik bundlowany z aplikacją wymaga wydania nowej wersji przy każdej zmianie.
+- Kierunek:
+  dodać mechanizm pobierania podpisanej lub kontrolowanej wersji słownika ze wspólnej lokalizacji.
+- Efekt:
+  wyszukiwarka może poprawiać się iteracyjnie bez opóźnień związanych z dystrybucją aplikacji.
+
+### T-014 Analizować pliki analityczne przez LLM
+
+- Status: propozycja
+- Cel workflow: przykłady wyszukiwań użytkowników mają automatycznie wskazywać braki w słowniku i problemy w wynikach.
+- Problem:
+  pojedynczy plik analityczny jest użyteczny, ale dopiero zbiorcza analiza wielu instalacji pokazuje realne wzorce.
+- Kierunek:
+  zapisywać zanonimizowane pliki analityczne w formacie masowo przetwarzalnym i przygotować proces analizy przez model LLM.
+- Efekt:
+  kolejne aliasy i poprawki wyszukiwarki wynikają z faktycznego użycia aplikacji, a nie z ręcznego zgadywania.
+
 ## Jak korzystać z tego pliku
 
 - Gdy wybieramy następny etap prac, priorytetyzujemy workflow, nie listę pojedynczych funkcji.
