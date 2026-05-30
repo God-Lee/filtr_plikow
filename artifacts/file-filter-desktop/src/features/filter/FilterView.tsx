@@ -129,6 +129,62 @@ function ProjectProfileExportModal({ workspace }: { workspace: ReturnType<typeof
   );
 }
 
+function HumanLabelSuggestionModal({ workspace }: { workspace: ReturnType<typeof useFilterWorkspace> }) {
+  const suggestion = workspace.humanLabelSuggestion;
+
+  if (!suggestion) {
+    return null;
+  }
+
+  return (
+    <div className="modal-backdrop" onMouseDown={workspace.handleCancelHumanLabelSuggestion}>
+      <section
+        className="modal-card human-label-suggestion-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="human-label-suggestion-title"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <h3 id="human-label-suggestion-title">Propozycja opisu</h3>
+        <p>{suggestion.file.fileName}</p>
+
+        <label className="field">
+          <span>Opis po ludzku</span>
+          <input
+            value={suggestion.suggestion}
+            onChange={(event) => workspace.handleHumanLabelSuggestionChange(event.target.value)}
+            placeholder="Np. Mapa - Architektura"
+            autoFocus
+          />
+        </label>
+
+        <label className="field">
+          <span>Komentarz opcjonalny</span>
+          <input
+            value={suggestion.comment}
+            onChange={(event) => workspace.handleHumanLabelSuggestionCommentChange(event.target.value)}
+            placeholder="Dlaczego tak będzie czytelniej?"
+          />
+        </label>
+
+        <div className="modal-actions">
+          <button type="button" className="ghost-button" onClick={workspace.handleCancelHumanLabelSuggestion}>
+            Anuluj
+          </button>
+          <button
+            type="button"
+            className="primary-button"
+            onClick={workspace.handleConfirmHumanLabelSuggestion}
+            disabled={!suggestion.suggestion.trim()}
+          >
+            Zapisz propozycję
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 export function FilterView({ onDecodeSelected, workspace }: FilterViewProps) {
   const projectControls = (
     <FilterControls
@@ -180,6 +236,7 @@ export function FilterView({ onDecodeSelected, workspace }: FilterViewProps) {
         </div>
       ) : null}
       <ProjectProfileExportModal workspace={workspace} />
+      <HumanLabelSuggestionModal workspace={workspace} />
 
       <main className="layout filter-workspace-layout">
         <div className="filter-sidebar-stack">

@@ -164,16 +164,20 @@ function renderColumnCell(
     case "humanLabel": {
       const humanLabel = getHumanFileLabel(file, humanLabelOverrides);
       return (
-        <td key={columnKey}>
-          {humanLabel.label}
+        <td key={columnKey} className="column-human-label">
           {humanLabel.source === "missing" ? (
-            <>
-              {" "}
-              <button type="button" className="link-button" onClick={() => onHumanLabelSuggestion(file)}>
-                Zaproponuj
-              </button>
-            </>
-          ) : null}
+            <div className="human-label-missing">
+              <span>{humanLabel.label}</span>
+              <span>
+                Pomożesz?{" "}
+                <button type="button" className="link-button" onClick={() => onHumanLabelSuggestion(file)}>
+                  Zaproponuj
+                </button>
+              </span>
+            </div>
+          ) : (
+            humanLabel.label
+          )}
         </td>
       );
     }

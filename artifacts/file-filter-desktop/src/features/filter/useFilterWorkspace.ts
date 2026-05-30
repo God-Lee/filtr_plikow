@@ -53,7 +53,13 @@ type ProjectProfileConfiguratorState = {
   projectNumber: string;
   namingStandardVersion: 3 | 4;
 };
-const VISIBLE_FILTER_COLUMNS_STORAGE_KEY = "file-filter.visibleColumnKeys.v2";
+type HumanLabelSuggestionState = {
+  file: FileRecord;
+  labelKey: string;
+  suggestion: string;
+  comment: string;
+};
+const VISIBLE_FILTER_COLUMNS_STORAGE_KEY = "file-filter.visibleColumnKeys.v3";
 const HUMAN_LABEL_OVERRIDES_STORAGE_KEY = "file-filter.humanLabelOverrides";
 const INITIAL_DATE_FILTERS: DateFilterMap = {
   createdAt: null,
@@ -128,6 +134,7 @@ export function useFilterWorkspace() {
   const [exportingProjectProfile, setExportingProjectProfile] = useState(false);
   const [projectProfileConfigurator, setProjectProfileConfigurator] =
     useState<ProjectProfileConfiguratorState | null>(null);
+  const [humanLabelSuggestion, setHumanLabelSuggestion] = useState<HumanLabelSuggestionState | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [showInvalidOnly, setShowInvalidOnly] = useState(false);
   const [showValidOnly, setShowValidOnly] = useState(false);
@@ -875,28 +882,55 @@ export function useFilterWorkspace() {
     const currentLabel = getHumanFileLabel(file, humanLabelOverrides).source === "missing"
       ? ""
       : getHumanFileLabel(file, humanLabelOverrides).label;
-    const suggestion = window.prompt("Jak pokazać ten typ pliku po ludzku?", currentLabel)?.trim();
-    if (!suggestion) {
+    setHumanLabelSuggestion({
+      file,
+      labelKey,
+      suggestion: currentLabel,
+      comment: "",
+    });
+  }
+
+  function handleHumanLabelSuggestionChange(value: string) {
+    setHumanLabelSuggestion((current) => (current ? { ...current, suggestion: value } : current));
+  }
+
+  function handleHumanLabelSuggestionCommentChange(value: string) {
+    setHumanLabelSuggestion((current) => (current ? { ...current, comment: value } : current));
+  }
+
+  function handleCancelHumanLabelSuggestion() {
+    setHumanLabelSuggestion(null);
+  }
+
+  function handleConfirmHumanLabelSuggestion() {
+    if (!humanLabelSuggestion?.file.parsedSegments) {
       return;
     }
 
-    const comment = window.prompt("Komentarz do propozycji? Możesz zostawić puste.")?.trim() ?? "";
+    const suggestion = humanLabelSuggestion.suggestion.trim();
+    if (!suggestion) {
+      setErrorMessage("Wpisz propozycję opisu po ludzku.");
+      return;
+    }
+
+    const comment = humanLabelSuggestion.comment.trim();
     setHumanLabelOverrides((current) => ({
       ...current,
-      [labelKey]: suggestion,
+      [humanLabelSuggestion.labelKey]: suggestion,
     }));
     logAnalyticsEvent({
       kind: "human-label-suggestion",
-      labelKey,
+      labelKey: humanLabelSuggestion.labelKey,
       suggestion,
       comment,
       combination: {
-        disciplineCode: file.parsedSegments.disciplineCode,
-        documentType: file.parsedSegments.documentType,
-        level: file.parsedSegments.level,
+        disciplineCode: humanLabelSuggestion.file.parsedSegments.disciplineCode,
+        documentType: humanLabelSuggestion.file.parsedSegments.documentType,
+        level: humanLabelSuggestion.file.parsedSegments.level,
       },
-      sourceFile: getFileAnalyticsPayload(file),
+      sourceFile: getFileAnalyticsPayload(humanLabelSuggestion.file),
     });
+    setHumanLabelSuggestion(null);
   }
 
   return {
@@ -921,7 +955,11 @@ export function useFilterWorkspace() {
     handleProjectSelect,
     handleProjectQueryChange,
     handleRefreshCurrentProject,
+    handleCancelHumanLabelSuggestion,
+    handleConfirmHumanLabelSuggestion,
     handleHumanLabelSuggestion,
+    handleHumanLabelSuggestionChange,
+    handleHumanLabelSuggestionCommentChange,
     handleOpenFile,
     handleSearchQueryChange,
     handleSearchFeedback,
@@ -929,6 +967,7 @@ export function useFilterWorkspace() {
     filteredInvalidCount,
     filteredValidCount,
     highlightedProjectIndex,
+    humanLabelSuggestion,
     invalidCountTooltip,
     loadingProjects,
     projectOptionRefs,

@@ -42,7 +42,7 @@ let STATUS_LABELS: Record<string, string> = namingStandards.statuses;
 
 export const SORTABLE_COLUMNS: Array<{ key: SortKey; label: string; className?: string }> = [
   { key: "fileName", label: "Plik", className: "column-file" },
-  { key: "humanLabel", label: "Po ludzku" },
+  { key: "humanLabel", label: "Po ludzku", className: "column-human-label" },
   { key: "isValid", label: "Poprawność", className: "column-status" },
   { key: "createdAt", label: "Utworzono", className: "column-date" },
   { key: "modifiedAt", label: "Zmodyfikowano", className: "column-date" },
@@ -63,8 +63,6 @@ export function getDefaultVisibleColumnKeys(
     "fileName",
     "humanLabel",
     "isValid",
-    "createdAt",
-    "modifiedAt",
     "phase",
     "drawingNumber",
     "revision",
@@ -454,7 +452,7 @@ export type HumanFileLabel = {
   source: "seed" | "local" | "missing" | "unavailable";
 };
 
-const MISSING_HUMAN_LABEL = "Nie wiem co tu pokazać 😕 Pomożesz?";
+const MISSING_HUMAN_LABEL = "Nie wiem co tu pokazać 😕";
 
 const DOCUMENT_TYPE_HUMAN_LABELS: Record<string, string> = {
   CSE: "Przekrój",
@@ -497,7 +495,7 @@ function getLevelHumanLabel(documentType: string, level: string) {
     return "";
   }
 
-  if (documentType === "ROG" && level === "P0") {
+  if (level === "P0") {
     return "parteru";
   }
 
